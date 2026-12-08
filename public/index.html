@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>picks-studio — reels for Instagram and YouTube Shorts, on autopilot</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <strong>picks-studio</strong>
+  <span class="tag">Reels &amp; Shorts, on autopilot</span>
+  <span id="autopilot-badge" class="badge">Autopilot off</span>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>Reels for Instagram and YouTube Shorts, on autopilot</h1>
+    <p class="lede">picks-studio finds ideas that are working in your niche, drafts
+    reels in your style and holds them for your OK — then posts them at your
+    posting times. Start with it asking you first, then hand it over to
+    autopilot.</p>
+    <div class="cta-row">
+      <button id="run-btn" class="primary">Run today's picks</button>
+      <button id="autopilot-btn" class="secondary">Switch on autopilot</button>
+    </div>
+    <p id="status-line" class="muted">Loading status…</p>
+  </section>
+
+  <section class="card">
+    <h2>Drafts <span class="muted">— waiting for your OK</span></h2>
+    <p class="muted">Ask-first mode: every reel waits here until you approve it.
+    After <strong>10 approvals in a row</strong>, autopilot unlocks.</p>
+    <div id="drafts"><p class="muted">No drafts yet — run today's picks.</p></div>
+  </section>
+
+  <section class="card">
+    <h2>Ideas that are already working</h2>
+    <p>Every day picks-studio reads the pages in your niche and picks the
+    reels doing far better than usual. It copies the topic and the shape,
+    never the footage, and makes it in your style.</p>
+    <h3>Today's picks <span class="muted">— example data</span></h3>
+    <div id="picks"><p class="muted">No picks yet — run today's picks.</p></div>
+    <p class="muted small">The number is how many times its usual views a
+    reel got on the page that posted it. Example ideas, not real pages.</p>
+  </section>
+
+  <section class="card">
+    <h2>A week on autopilot</h2>
+    <p>Two posting times a day, every day. Each reel goes to Instagram and
+    YouTube Shorts together. You only step in when you want to.</p>
+    <table class="week">
+      <thead><tr><th></th><th>Mon</th><th>Tue</th><th>Wed</th><th>Thu</th><th>Fri</th><th>Sat</th><th>Sun</th></tr></thead>
+      <tbody>
+        <tr><td>13:00</td><td>Posted</td><td>Posted</td><td>Posted</td><td>Autopilot</td><td>Autopilot</td><td>Your OK</td><td>Autopilot</td></tr>
+        <tr><td>19:30</td><td>Posted</td><td>Posted</td><td>Autopilot</td><td>Autopilot</td><td>Autopilot</td><td>Autopilot</td><td>Autopilot</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="card">
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li><strong>06:00 — picks-studio picks ideas.</strong> It looks at what is working in your niche today.</li>
+      <li><strong>06:40 — your draft is ready.</strong> Made in your style, kept in Drafts.</li>
+      <li><strong>Your OK, or autopilot's.</strong> Ask-first: watch the reel, then approve it for your posting time, or reject it.</li>
+      <li><strong>19:30 — it goes live.</strong> Posted to Instagram and YouTube Shorts together.</li>
+    </ol>
+  </section>
+</main>
+
+<footer class="muted small">picks-studio v0.1.0 — example data only. Topics and shapes are borrowed; videos are made fresh.</footer>
+<script src="app.js"></script>
+</body>
+</html>

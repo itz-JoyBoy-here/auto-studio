@@ -1,0 +1,99 @@
+# Local setup — picks-studio
+
+Run the project on your own computer in under 2 minutes. No accounts,
+no API keys, no database.
+
+## What you need
+
+- **Node.js 18 or newer** — check with `node --version`.
+  Download it from <https://nodejs.org> if you don't have it.
+- A terminal. That's it — the project has **zero dependencies**, so there
+  is nothing to install from the internet.
+
+## Start it
+
+```bash
+# 1. Get the code (or clone your fork after publishing to GitHub)
+git clone <your-repo-url>
+cd picks-studio
+
+# 2. (Optional) install — there are no dependencies yet, so this is a no-op
+npm install
+
+# 3. Start the server
+npm start
+```
+
+You should see:
+
+```
+picks-studio running at http://localhost:3000
+```
+
+Open **http://localhost:3000** in your browser.
+
+## Use it
+
+1. Click **Run today's picks**. The fixture collector loads the example
+   niche data and scores it. You should see:
+   - **5.2x** — Why your salary feels smaller every year → **Picked**
+   - **4.4x** — The 50/30/20 rule in 30 seconds → **Picked**
+   - **3.8x** — The 100-rupee-a-day habit → **Picked**
+   - **1.1x** — Budget apps compared → **Skipped**
+   - **3.3x** — EMI vs SIP (from @moneymind) → Skipped, because only the
+     top 3 picks become drafts
+2. Three drafts appear under **Drafts — waiting for your OK**.
+3. Click **Approve** or **Reject** on a draft. Approvals build your streak
+   (`n/10 approvals in a row` in the status line). A rejection resets the
+   streak to 0.
+4. **Autopilot** stays locked until 10 approvals in a row. The
+   "Switch on autopilot" button is disabled until then — try it, it
+   explains why.
+
+## Stop it
+
+Press `Ctrl+C` in the terminal. Your picks, drafts and approval streak are
+saved in `data/state.json` (local only, git-ignored) and will be there
+next time you start.
+
+To reset everything, delete `data/state.json` and restart.
+
+## Development mode
+
+```bash
+npm run dev    # restarts the server automatically when you edit src/
+npm test       # runs the scoring + autopilot tests (node:test, no framework)
+```
+
+## Change the settings
+
+Edit `src/config.js` — pick threshold (default `3.0`), picks per day
+(default `3`), posting times, and which collector runs. No other file
+needs to change.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `node: command not found` | Install Node.js 18+ from nodejs.org, then reopen the terminal |
+| `Port 3000 is already in use` | Run with another port: `PORT=4000 npm start`, then open http://localhost:4000 |
+| Picks page is empty | Click **Run today's picks** first — nothing is picked until a run happens |
+| Autopilot button does nothing | It's locked until 10 approvals in a row — that is the design, not a bug |
+| I want real data, not examples | Add a collector — see `src/collectors/index.js` and the README's "Loosely coupled" section |
+
+## Publishing to GitHub
+
+The repo is already in publish shape: `README.md`, `LICENSE` (MIT),
+`.gitignore` (keeps `node_modules/` and local `data/state.json` out),
+and no secrets anywhere. To publish:
+
+```bash
+git init
+git add .
+git commit -m "feat: picks-studio v0.1.0 — daily picks, drafts, autopilot gate"
+git branch -M main
+git remote add origin https://github.com/<you>/picks-studio.git
+git push -u origin main
+```
+
+Then set the repository URL in `package.json` (`repository.url`).
