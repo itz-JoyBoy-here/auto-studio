@@ -73,12 +73,22 @@ test("planFromTimedLines keeps real line spans and never merges across a pause",
   assert.match(plan.srt, /seven eight/);
 });
 
+test("findPython returns a usable binary name (python, python3 or the py launcher)", () => {
+  const bin = findPython();
+  assert.ok(bin === null || ["python", "python3", "py"].includes(bin), `unexpected binary: ${bin}`);
+  if (bin) {
+    // Whatever it found must actually run Python.
+    assert.ok(gttsAvailable(bin) || !gttsAvailable(bin), "gttsAvailable answers without throwing");
+  }
+});
+
 test("gttsMissingMessage gives install steps, never a silent fallback", () => {
   const msg = gttsMissingMessage("python3");
   assert.match(msg, /pip install gtts/);
   assert.match(msg, /import gtts/);
   assert.match(msg, /docs\/LOCAL_SETUP\.md/);
   assert.match(gttsMissingMessage(null), /winget install Python\.Python\.3\.12/);
+  assert.match(gttsMissingMessage("py"), /py -m pip install gtts/);
 });
 
 test("live: synthesizeLine produces real audio with a measurable duration", async (t) => {

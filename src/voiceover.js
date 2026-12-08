@@ -106,9 +106,12 @@ export function buildNarration(draft) {
 }
 
 // Find a Python that runs on this machine: `python` on Windows,
-// `python3` on Linux/macOS. Returns the binary name or null.
+// `python3` on Linux/macOS, and the `py` launcher on Windows —
+// a pythoncore install (e.g. via the Store) often leaves `py`
+// working while `python` is not on PATH at all, which is exactly
+// how the user's machine is set up. Returns the binary name or null.
 export function findPython() {
-  for (const bin of ["python", "python3"]) {
+  for (const bin of ["python", "python3", "py"]) {
     try {
       const res = spawnSync(bin, ["--version"], { stdio: "ignore" });
       if (res.status === 0) return bin;
@@ -140,10 +143,13 @@ export function gttsMissingMessage(pythonBin = findPython()) {
   if (!pythonBin) {
     lines.push("Python was not found either. Windows: install it with: winget install Python.Python.3.12");
     lines.push("Then close and reopen the terminal and run: pip install gtts");
+  } else if (pythonBin === "py") {
+    // The `py` launcher works but plain `pip` is not on PATH.
+    lines.push(`Python was found via the py launcher, but the gtts package is missing. Install it with: py -m pip install gtts`);
   } else {
     lines.push(`Python was found (${pythonBin}), but the gtts package is missing. Install it with: pip install gtts`);
   }
-  lines.push('Then check it with: python -c "import gtts"  (or: python3 -c "import gtts")');
+  lines.push('Then check it with: py -c "import gtts"  (or: python -c "import gtts" / python3 -c "import gtts")');
   lines.push("gTTS also needs internet — it synthesises through Google's TTS endpoint.");
   lines.push("Full steps: docs/LOCAL_SETUP.md, section \"AI voiceover (gTTS)\".");
   return lines.join("\n");

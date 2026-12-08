@@ -65,6 +65,18 @@ winget install Python.Python.3.12
 pip install gtts
 ```
 
+If `pip` itself is "not recognized" but `py --version` prints a
+version, Python is there — only the launcher is on PATH. Use the
+launcher for everything instead:
+
+```powershell
+py -m pip install gtts
+py -c "import gtts"
+```
+
+The server looks for `python`, then `python3`, then the `py`
+launcher, in that order — so a `py`-only machine still renders.
+
 **Verify (any machine):**
 
 ```bash
