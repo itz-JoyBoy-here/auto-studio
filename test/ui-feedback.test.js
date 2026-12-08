@@ -174,6 +174,10 @@ async function setup() {
     window: { addEventListener() {} },
     alert: (...args) => alerts.push(args.join(" ")),
     console,
+    // Browser globals app.js uses: the drafts poll re-loads while a
+    // render runs, so both timer functions must exist in the context.
+    setTimeout,
+    clearTimeout,
   });
   vm.runInContext(appSrc, ctx);
   vm.runInContext("showView('drafts')", ctx);

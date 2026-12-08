@@ -10,6 +10,7 @@ const VIEWS = ["dashboard", "picks", "drafts", "posted", "brains", "connections"
 let currentView = "dashboard";
 let picksPageFilter = "all";
 let draftsPageFilter = "all";
+let draftsPollTimer = null;
 
 async function api(path, method = "GET", body) {
   const res = await fetch(path, {
@@ -330,7 +331,7 @@ async function loadDrafts() {
         ${d.history?.length ? `<details><summary>Lifecycle — ${d.history.length} event${d.history.length === 1 ? "" : "s"}</summary>
           <ul class="caps">${d.history.map((h) => `<li><code>${new Date(h.at).toLocaleString()}</code> <strong>${esc(h.event)}</strong>${h.detail ? ` — ${esc(h.detail)}` : ""}</li>`).join("")}</ul>
         </details>` : ""}
-        ${d.renderStatus ? `<p class="muted small">Render: ${esc(d.renderStatus)}${d.renderStatus === "done" && d.renderMp4 ? ` — ${esc(d.renderMp4)}` : ""}${d.renderStatus === "failed" && d.renderError ? ` — ${esc(d.renderError)}` : ""}</p>` : ""}
+        ${d.renderStatus ? `<p class="muted small">Render: ${esc(d.renderStatus)}${d.renderStatus === "done" && d.renderMp4 ? ` — <a href="/renders/${encodeURIComponent(d.renderMp4.split(/[\\/]/).pop())}" target="_blank" rel="noopener">Open video</a> (${esc(d.renderMp4)})` : ""}${d.renderStatus === "failed" && d.renderError ? ` — ${esc(d.renderError)}` : ""}</p>` : ""}
         ${draftFeedbackHtml(d.id)}
         ${d.status === "waiting"
           ? `<div class="actions">
@@ -387,6 +388,17 @@ async function loadDrafts() {
       }
       await refresh();
     }));
+
+  // A render runs in the background: keep the card fresh without the
+  // user having to hit refresh — re-load drafts every 10s while any
+  // render is still running, only while the Drafts view is open. One
+  // timer at a time; a manual refresh replaces it, and it stops on
+  // its own once nothing is rendering anymore.
+  clearTimeout(draftsPollTimer);
+  draftsPollTimer = null;
+  if (currentView === "drafts" && allDrafts.some((d) => d.renderStatus === "rendering")) {
+    draftsPollTimer = setTimeout(loadDrafts, 10000);
+  }
 }
 
 async function loadBrains() {

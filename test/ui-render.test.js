@@ -87,8 +87,10 @@ async function loadApp(fixtures, hash = "#drafts") {
     },
     querySelectorAll: () => [],
   };
+  const calls = {};
   const fetchStub = async (url) => {
     const path = String(url).split("?")[0];
+    calls[path] = (calls[path] ?? 0) + 1;
     const body = fixtures[path];
     if (body === undefined) return { json: async () => ({ error: `no fixture for ${path}` }) };
     return { json: async () => (typeof body === "function" ? body(url) : body) };
@@ -118,8 +120,9 @@ async function loadApp(fixtures, hash = "#drafts") {
   // The loaders are async — give them time to fetch and render.
   await new Promise((r) => setTimeout(r, 100));
   // Return the vm context too, so a test can seed module state (e.g.
-  // stored per-draft feedback) and re-run a loader in the same page.
-  return { elements, get: (id) => elements.get(id)?.innerHTML ?? "", ctx };
+  // stored per-draft feedback) and re-run a loader in the same page,
+  // and the per-path fetch counts, so a test can prove a poll fired.
+  return { elements, get: (id) => elements.get(id)?.innerHTML ?? "", ctx, calls };
 }
 
 function baseFixtures(drafts, aiMode = "in-app") {
@@ -277,7 +280,9 @@ test("a finished render replaces the stale 'started' banner with the done messag
   const html = get("drafts");
   assert.doesNotMatch(html, /Render started in the background/);
   assert.match(html, /Rendered \(demo background/);
-  assert.match(html, /Render: done — data\/renders\/draft-@financewala:salary\.mp4/);
+  // The done line now links the video file instead of printing the
+  // path as plain text (render check in the user's Chrome, 2026-12-08).
+  assert.match(html, /Render: done — <a href="\/renders\/draft-%40financewala%3Asalary\.mp4" target="_blank" rel="noopener">Open video<\/a> \(data\/renders\/draft-@financewala:salary\.mp4\)/);
 });
 
 test("a still-running render keeps the 'started' banner", async () => {
@@ -291,4 +296,34 @@ test("a still-running render keeps the 'started' banner", async () => {
   const html = get("drafts");
   assert.match(html, /Render started in the background/);
   assert.match(html, /Render: rendering/);
+  vm.runInContext("clearTimeout(draftsPollTimer)", ctx);
+});
+
+test("a finished render links the video file from its draft card", async () => {
+  // Render check in the user's Chrome, 2026-12-08: the render
+  // finished, but the file path was plain text — the video could not
+  // be opened from the app. The card now links it via /renders/.
+  const done = {
+    ...waitingDraft(),
+    status: "approved",
+    renderStatus: "done",
+    renderMp4: "D:\\autoStudio\\auto-studio\\data\\renders\\draft-@financewala:salary.mp4",
+  };
+  const { get } = await loadApp(baseFixtures([done]));
+  const html = get("drafts");
+  assert.match(html, /<a href="\/renders\/draft-%40financewala%3Asalary\.mp4" target="_blank"/);
+  assert.match(html, /Open video/);
+});
+
+test("while a render runs, drafts re-load on their own every 10 seconds", async () => {
+  // Same Chrome check: the card kept showing "rendering" until a
+  // manual refresh. While any render is running, loadDrafts now
+  // re-schedules itself, so the done state appears without refresh.
+  const rendering = { ...waitingDraft(), status: "approved", renderStatus: "rendering" };
+  const { calls, ctx } = await loadApp(baseFixtures([rendering]));
+  const before = calls["/api/drafts"] ?? 0;
+  assert.ok(before >= 1, "drafts were loaded once at boot");
+  await new Promise((r) => setTimeout(r, 11000));
+  assert.ok((calls["/api/drafts"] ?? 0) > before, "drafts re-loaded while rendering");
+  vm.runInContext("clearTimeout(draftsPollTimer)", ctx);
 });

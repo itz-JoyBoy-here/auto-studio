@@ -13,7 +13,7 @@ import { runDailyPick } from "./picks.js";
 import { runMake } from "./make-flow.js";
 import { repairStaleDrafts, regenerateDraft, repairPageHygiene } from "./draft-repair.js";
 import { runSchedulerTick, maybeFirstBootMake, maybeRefreshLegacyPicks } from "./scheduler.js";
-import { renderDraft } from "./render.js";
+import { renderDraft, rendersDir } from "./render.js";
 import {
   recordDecision,
   toggleAutopilot,
@@ -402,6 +402,23 @@ async function handleRequest(req, res, url) {
       ...result,
       note: "Stored data deleted: state, brains, connections and renders. The completed request record is kept as the record of the deletion.",
     });
+  }
+
+  // --- Rendered videos ---
+  // A finished render's file is linked from its draft card, so the
+  // user can open the video straight from the app instead of copying
+  // a path into a player. Only .mp4/.srt files directly inside
+  // data/renders are served; the name is allow-listed so a crafted
+  // path (../, absolute, other extensions) can never escape that
+  // directory. Renders are the user's own draft output, and the app
+  // only ever runs on localhost.
+  const renderFileMatch = url.pathname.match(/^\/renders\/([^/]+)$/);
+  if (renderFileMatch && req.method === "GET") {
+    const name = decodeURIComponent(renderFileMatch[1]);
+    if (!/^[A-Za-z0-9.@_:-]+\.(mp4|srt)$/.test(name)) return send(res, 404, "Not found", "text/plain");
+    const filePath = join(rendersDir, name);
+    if (!filePath.startsWith(rendersDir) || !existsSync(filePath)) return send(res, 404, "Not found", "text/plain");
+    return send(res, 200, readFileSync(filePath), name.endsWith(".mp4") ? "video/mp4" : "text/plain");
   }
 
   // --- Static files ---
