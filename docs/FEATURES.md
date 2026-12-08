@@ -958,6 +958,39 @@ volume `auto-studio-data`, env passthrough) and the Dockerfile copies
 only the app + seed files. The first real `docker compose up` on a
 machine with Docker is still untested.
 
+### 20. Preview + caption styles (Neon-inspired, 2026-12-08)
+
+Every draft card has **Preview video** — on waiting drafts too, so
+the video is checked BEFORE approving it for a scheduled post. The
+preview is the real rendered MP4 in a `<video>` player (not a mock),
+with a captions (.srt) download link. Under the player sits the
+**caption style editor**: 7 presets (Clean, Karaoke, Neon, Hormozi,
+MrBeast, TikTok, One word) plus font, size, text/active/outline
+colours, position (bottom/middle/top), animation (highlight /
+full line / pop-in / one by one) and words per caption. Muse
+suggests a style per niche (Finance→Clean, Tech→Neon,
+Fitness→Karaoke). "Apply style & re-render" saves the style —
+clearing the old render, which was burned with the old style —
+and starts a fresh render.
+
+Under the hood the render now builds a full word-timed `.ass` file
+(`src/ass-captions.js`: words grouped 2–4, per-word highlight
+events, pop-in scale, quiet-part cap) and burns that instead of a
+plain `.srt` with a hard-coded force_style. The `.srt` is still
+written alongside. Design adapted from NeonClipping (see
+`docs/NEON_EVIDENCE.md`); implementation is original.
+
+**Honest limit:** captions are the script — word timings are an
+even-spread estimate, not a transcription, because renders use a
+demo gradient background with no audio. For real footage the
+accurate sources are YouTube's own word-timed captions first,
+Whisper word timestamps second (see `docs/VIDEO_FROM_SCRIPT.md`).
+
+**Verification:** 229 tests pass (21 new: caption styles, ASS
+builder, render .ass, preview UI, style suggestion); live render
+with the Karaoke style verified on a scratch copy (see the
+verification note at the end of this file).
+
 ## 26-item feature scan (2026-12-08, complete)
 
 Every A–Z item, checked against the code. Status: Implemented /

@@ -179,7 +179,7 @@ function baseFixtures(drafts, aiMode = "in-app") {
   };
 }
 
-test("waiting draft card shows all five action buttons", async () => {
+test("waiting draft card shows all six action buttons", async () => {
   const { get } = await loadApp(baseFixtures([waitingDraft()]));
   const html = get("drafts");
   assert.match(html, /data-post-now="draft-@financewala:salary"/);
@@ -187,6 +187,9 @@ test("waiting draft card shows all five action buttons", async () => {
   assert.match(html, /data-reject="draft-@financewala:salary"/);
   assert.match(html, /data-regenerate="draft-@financewala:salary"/);
   assert.match(html, /data-render="draft-@financewala:salary"/);
+  // Preview is the sixth: the video must be checkable BEFORE
+  // approving it for a scheduled post.
+  assert.match(html, /data-preview="draft-@financewala:salary"/);
   assert.match(html, /Why your salary feels smaller every year/);
   assert.match(html, /Script/);
   assert.match(html, /Caption plan/);
@@ -239,10 +242,58 @@ test("approved and posted drafts keep the Render button, but no decision buttons
   // Render is a production step, not a decision: available on decided drafts.
   assert.match(html, /data-render="draft-@financewala:salary"/);
   assert.match(html, /data-render="draft-@financewala:503020"/);
+  // Preview too — an approved draft's video must still be checkable
+  // before its scheduled post goes out.
+  assert.match(html, /data-preview="draft-@financewala:salary"/);
+  assert.match(html, /data-preview="draft-@financewala:503020"/);
   // No decision buttons on decided drafts.
   assert.doesNotMatch(html, /data-approve="/);
   assert.doesNotMatch(html, /data-post-now="/);
   assert.doesNotMatch(html, /data-reject="/);
+});
+
+test("an open preview shows the real video player and the caption style editor", async () => {
+  // The preview is the actual rendered MP4, not a mock — plus the
+  // .srt download, Muse's style suggestion and the style editor.
+  const done = draftWithStatus(waitingDraft(), "approved", {
+    scheduledFor: "19:30",
+    approvedBy: "you",
+    renderStatus: "done",
+    renderMp4: "data/renders/draft-@financewala:salary.mp4",
+    renderSrt: "data/renders/draft-@financewala:salary.srt",
+    captionStyle: {
+      styleId: "karaoke", font: "Arial", size: 13, textColor: "#FFFFFF", activeColor: "#FFE500",
+      outlineColor: "#000000", border: 4, shadow: 2, background: "none", animation: "highlight",
+      position: "bottom", case: "upper", maxWords: 4, pop: 0,
+    },
+    captionSuggestion: { styleId: "clean", reason: "Finance reads best plain and trustworthy." },
+  });
+  const { get, ctx } = await loadApp(baseFixtures([done]));
+  assert.doesNotMatch(get("drafts"), /<video/, "preview closed by default");
+  // Open the preview the way the Preview button would: module state.
+  vm.runInContext("previewOpen.add('draft-@financewala:salary'); loadDrafts()", ctx);
+  await new Promise((r) => setTimeout(r, 100));
+  const html = get("drafts");
+  assert.match(html, /<video controls[^>]*src="\/renders\/draft-%40financewala%3Asalary\.mp4"/);
+  assert.match(html, /Download captions \(\.srt\)/);
+  assert.match(html, /Caption style: Karaoke/);
+  assert.match(html, /Muse suggests:.*Clean/);
+  assert.match(html, /Finance reads best plain and trustworthy/);
+  assert.match(html, /data-style-field="preset"/);
+  assert.match(html, /data-style-field="position"/);
+  assert.match(html, /data-style-field="animation"/);
+  assert.match(html, /data-style-field="size"/);
+  assert.match(html, /data-style-field="textColor"/);
+  assert.match(html, /data-style-field="font"/);
+  assert.match(html, /data-apply-style="draft-@financewala:salary"/);
+});
+
+test("an open preview on an unrendered draft says the render is coming", async () => {
+  const { get, ctx } = await loadApp(baseFixtures([waitingDraft()]));
+  vm.runInContext("previewOpen.add('draft-@financewala:salary'); loadDrafts()", ctx);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.match(get("drafts"), /Preview appears here once the render finishes/);
+  assert.doesNotMatch(get("drafts"), /<video/);
 });
 
 test("rejected draft shows terminal text and no action buttons", async () => {

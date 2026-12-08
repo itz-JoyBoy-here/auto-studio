@@ -94,6 +94,15 @@ Press `Ctrl+C` in the terminal. Your picks, drafts and approval streak are
 saved in `data/state.json` (local only, git-ignored) and will be there
 next time you start.
 
+**Restarting — or shutting the laptop down — never deletes your
+progress.** The state file lives on disk; the server reads it back on
+every start. Only deleting the file wipes it (that is what a reset
+is). One real limit: the scheduler only runs while the server runs —
+if the laptop is off at a posting time (13:00 / 19:30), that slot is
+skipped, not back-filled. The drafts stay approved in state; nothing
+fires late on its own. So keep the server running across a posting
+slot you care about, or approve/post-now by hand.
+
 To reset everything, delete `data/state.json` and restart.
 
 ## Development mode

@@ -21,18 +21,22 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadState } from "./store.js";
 import { buildCaptionPlan, srtTime } from "./captions.js";
+import { resolveCaptionStyle } from "./caption-styles.js";
+import { buildAss } from "./ass-captions.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const rendersDir = join(root, "data", "renders");
 
-// 9:16 caption style, bottom-centre on a dark box. NOTE on the numbers:
-// libass (the subtitles filter) scales ASS sizes by video_height / 288,
-// so on a 1920-tall frame FontSize 11 renders at ~70px and MarginV 30
-// sits ~200px above the bottom. FontSize 44 was tried first and filled
-// the whole frame — do not "fix" these small numbers upwards.
-export const CAPTION_STYLE =
-  "FontName=Noto Sans,FontSize=11,PrimaryColour=&HFFFFFF&,OutlineColour=&H000000&," +
-  "BorderStyle=3,Outline=1,Shadow=0,BackColour=&H80000000&,Alignment=2,MarginV=30";
+// Caption style used to live in one hard-coded force_style string
+// (white, box, FontSize 11). It now lives in the draft: the render
+// builds a full .ass file from the draft's resolved caption style
+// (src/caption-styles.js + src/ass-captions.js) and burns THAT — so
+// a style change re-renders with new colours, size, position and
+// word-highlight animation. The .srt export is still written
+// alongside for download. NOTE on the numbers: libass scales ASS
+// sizes by video_height / 288, so on a 1920-tall frame FontSize 11
+// renders at ~70px. FontSize 44 was tried first and filled the
+// whole frame — do not "fix" these small numbers upwards.
 
 // Gradient for the demo background (dark teal, generated at 1440x2560
 // so the slow crop-pan below has room to move without showing edges).
@@ -66,18 +70,18 @@ export function escapeSubtitlesPath(path) {
 }
 
 // The video filter chain: slow pan across the oversized demo gradient,
-// then burn the captions in, bottom-centre.
-export function videoFilter(srtPath) {
+// then burn the captions in from the .ass file (style embedded in it).
+export function videoFilter(subsPath) {
   return (
     "crop=1080:1920:x='(in_w-out_w)*(0.5+0.5*sin(t/8))':y='(in_h-out_h)*(0.5+0.5*cos(t/11))'," +
-    `subtitles=${escapeSubtitlesPath(srtPath)}:force_style='${CAPTION_STYLE}'`
+    `subtitles=${escapeSubtitlesPath(subsPath)}`
   );
 }
 
 // Full ffmpeg argument list for the render (background image in,
 // captioned 1080x1920 MP4 out). Pure function of its inputs so tests
 // can check the command without running ffmpeg.
-export function buildFfmpegArgs({ durationS, srtPath, bgPath, outPath }) {
+export function buildFfmpegArgs({ durationS, subsPath, bgPath, outPath }) {
   const duration = Math.max(1, Number(durationS) || 30);
   return [
     "-y",
@@ -90,7 +94,7 @@ export function buildFfmpegArgs({ durationS, srtPath, bgPath, outPath }) {
     "-t",
     String(duration),
     "-vf",
-    videoFilter(srtPath),
+    videoFilter(subsPath),
     "-an",
     "-c:v",
     "libx264",
@@ -156,9 +160,12 @@ function runFfmpeg(args, ffmpegBin = "ffmpeg") {
   });
 }
 
-// Render one draft. Returns { mp4, srt, durationS } (absolute paths).
-// Throws with a clear message on any failure; never leaves a partial
-// .mp4 behind (a failed encode is deleted).
+// Render one draft. Returns { mp4, srt, ass, durationS, styleId }
+// (absolute paths). The .ass file carries the draft's resolved
+// caption style (colours, size, position, word-highlight animation)
+// and is what gets burned in; the .srt is the plain-text export.
+// Throws with a clear message on any failure; never leaves a
+// partial .mp4 behind (a failed encode is deleted).
 export async function renderDraft(draft, { outDir = rendersDir, ffmpeg = "ffmpeg" } = {}) {
   if (!draft || typeof draft.id !== "string" || !draft.id) {
     throw new Error("renderDraft needs a draft with an id");
@@ -171,11 +178,15 @@ export async function renderDraft(draft, { outDir = rendersDir, ffmpeg = "ffmpeg
     ? draft.captions
     : buildCaptionPlan({ hook: draft.hook ?? "", text: draft.script ?? "" }, durationS);
   const srtText = srtFromPlan(plan);
+  const style = resolveCaptionStyle(draft);
+  const assText = buildAss(plan, style);
 
   mkdirSync(outDir, { recursive: true });
   const srtPath = join(outDir, `${draft.id}.srt`);
+  const assPath = join(outDir, `${draft.id}.ass`);
   const outPath = join(outDir, `${draft.id}.mp4`);
   writeFileSync(srtPath, srtText);
+  writeFileSync(assPath, assText);
 
   // Demo background only — see the header comment. Generated into a
   // temp dir and deleted after the render; it is not the content.
@@ -183,14 +194,14 @@ export async function renderDraft(draft, { outDir = rendersDir, ffmpeg = "ffmpeg
   const bgPath = join(workDir, "bg.png");
   try {
     await runFfmpeg(buildBackgroundArgs(bgPath), ffmpeg);
-    await runFfmpeg(buildFfmpegArgs({ durationS, srtPath, bgPath, outPath }), ffmpeg);
+    await runFfmpeg(buildFfmpegArgs({ durationS, subsPath: assPath, bgPath, outPath }), ffmpeg);
   } catch (err) {
     if (existsSync(outPath)) rmSync(outPath, { force: true });
     throw err;
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
-  return { mp4: outPath, srt: srtPath, durationS };
+  return { mp4: outPath, srt: srtPath, ass: assPath, durationS, styleId: style.styleId };
 }
 
 export function findDraft(state, id) {
@@ -215,10 +226,11 @@ async function main(argv) {
   console.log(`Rendering "${draft.title}" (${draft.durationS}s, ${draft.captions?.lines?.length ?? 0} caption lines)…`);
   console.log("Demo background — generated gradient, NOT real footage. Replace with real footage before publishing.");
   try {
-    const { mp4, srt, durationS } = await renderDraft(draft);
-    console.log(`Done: ${durationS}s, 1080x1920, captions burned in.`);
+    const { mp4, srt, ass, durationS, styleId } = await renderDraft(draft);
+    console.log(`Done: ${durationS}s, 1080x1920, captions burned in (style: ${styleId}).`);
     console.log(`  video: ${mp4}`);
     console.log(`  captions: ${srt}`);
+    console.log(`  styled captions: ${ass}`);
   } catch (err) {
     console.error(`render failed: ${err.message}`);
     process.exitCode = 1;

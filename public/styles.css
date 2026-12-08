@@ -204,3 +204,13 @@ footer { max-width: 860px; margin: 0 auto; padding: 0 24px 32px; }
 .yt-settings { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .yt-settings h4 { margin: 0 0 4px; }
 .yt-edit input[type="text"] { flex: 1 1 220px; }
+
+/* --- Video preview + caption style editor (draft card) --- */
+.preview-block { margin: 12px 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface2); }
+.preview-block h4 { margin: 0 0 8px; }
+.preview-block video { display: block; border-radius: 6px; background: #000; }
+.style-editor { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+.style-editor h4 { margin: 0; }
+.style-editor label { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.style-editor label select, .style-editor label input[type="text"] { flex: 1; min-width: 0; }
+.style-editor input[type="range"] { flex: 1; }

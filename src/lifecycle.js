@@ -19,6 +19,7 @@ export const LIFECYCLE_EVENTS = [
   "failed",
   "rendered",
   "regenerated",
+  "caption-style",
   "autopilot-approved",
   "cross-posted",
 ];

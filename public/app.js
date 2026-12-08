@@ -14,6 +14,47 @@ let draftsPageFilter = "all";
 let draftsNicheFilter = "all";
 let draftsPollTimer = null;
 
+// Video preview: which drafts have their preview open. Lives
+// outside the server data so a drafts re-load (e.g. the 10s poll
+// while a render runs) re-opens the same previews instead of
+// closing them mid-watch.
+let previewOpen = new Set();
+
+// Caption style presets from GET /api/caption-styles, cached for
+// the session. The fallback list is used when the fetch fails, so
+// the style editor never blocks on it.
+let captionStylesCache = null;
+const FALLBACK_CAPTION_STYLES = [
+  { id: "clean", label: "Clean", font: "Arial", size: 11, textColor: "#FFFFFF", activeColor: "#FFFFFF", outlineColor: "#000000", background: "box", animation: "full_line", position: "bottom", case: "mixed", maxWords: 5 },
+  { id: "karaoke", label: "Karaoke", font: "Arial", size: 13, textColor: "#FFFFFF", activeColor: "#FFE500", outlineColor: "#000000", background: "none", animation: "highlight", position: "bottom", case: "upper", maxWords: 4 },
+  { id: "neon", label: "Neon", font: "Arial", size: 11, textColor: "#EFFF43", activeColor: "#FF45A8", outlineColor: "#310C56", background: "none", animation: "highlight", position: "bottom", case: "upper", maxWords: 4 },
+  { id: "hormozi", label: "Hormozi", font: "Arial", size: 13, textColor: "#FFFFFF", activeColor: "#FFFF00", outlineColor: "#000000", background: "none", animation: "pop_in", position: "bottom", case: "upper", maxWords: 4 },
+  { id: "mrbeast", label: "MrBeast", font: "Arial", size: 14, textColor: "#FFFF00", activeColor: "#FF6600", outlineColor: "#000000", background: "none", animation: "pop_in", position: "bottom", case: "upper", maxWords: 3 },
+  { id: "tiktok", label: "TikTok", font: "Arial", size: 11, textColor: "#FFFFFF", activeColor: "#D4FB58", outlineColor: "#000000", background: "none", animation: "highlight", position: "bottom", case: "mixed", maxWords: 4 },
+  { id: "oneword", label: "One word", font: "Arial", size: 18, textColor: "#FFE500", activeColor: "#FFE500", outlineColor: "#000000", background: "none", animation: "one_by_one", position: "middle", case: "upper", maxWords: 1 },
+];
+
+async function ensureCaptionStyles() {
+  if (captionStylesCache) return captionStylesCache;
+  try {
+    const res = await api("/api/caption-styles");
+    if (Array.isArray(res.styles) && res.styles.length) captionStylesCache = res.styles;
+  } catch {
+    // Fallback list below — the editor must never block on this fetch.
+  }
+  if (!captionStylesCache) captionStylesCache = FALLBACK_CAPTION_STYLES;
+  return captionStylesCache;
+}
+
+function captionStyleById(id) {
+  const list = captionStylesCache ?? FALLBACK_CAPTION_STYLES;
+  return list.find((s) => s.id === id) ?? list[0];
+}
+
+function captionStyleLabel(id) {
+  return captionStyleById(id).label;
+}
+
 async function api(path, method = "GET", body) {
   const res = await fetch(path, {
     method,
@@ -356,8 +397,65 @@ async function loadPicks() {
     : `<p class="muted">No picks yet — run today's picks.</p>`;
 }
 
+// The preview for one draft: the actual rendered MP4 in a
+// <video> player (this is the real render, not a mock), the .srt
+// download, and the caption-style editor. Shown only while the
+// draft is in previewOpen; while a render is still running the
+// block says so and the drafts poll refreshes the card when it
+// lands. The style editor starts from the draft's stored style,
+// or from Muse's suggestion for the niche when none is stored.
+function styleEditorHtml(d) {
+  const preset = captionStyleById(d.captionSuggestion?.styleId ?? "clean");
+  const current = d.captionStyle ?? { ...preset, styleId: preset.id };
+  const styles = captionStylesCache ?? FALLBACK_CAPTION_STYLES;
+  const option = (value, label, selected) => `<option value="${esc(value)}"${selected ? " selected" : ""}>${esc(label)}</option>`;
+  return `<div class="style-editor" data-style-editor="${esc(d.id)}">
+    <h4>Caption style — change it, then re-render to see it</h4>
+    ${d.captionSuggestion ? `<p class="muted small">Muse suggests: <strong>${esc(captionStyleLabel(d.captionSuggestion.styleId))}</strong> — ${esc(d.captionSuggestion.reason)}</p>` : ""}
+    <label>Preset <select data-style-field="preset">${styles.map((s) => option(s.id, s.label, current.styleId === s.id)).join("")}</select></label>
+    <label>Position <select data-style-field="position">${["bottom", "middle", "top"].map((p) => option(p, p, current.position === p)).join("")}</select></label>
+    <label>Animation <select data-style-field="animation">${["highlight", "full_line", "pop_in", "one_by_one"].map((a) => option(a, a.replace("_", " "), current.animation === a)).join("")}</select></label>
+    <label>Size <input type="range" min="8" max="20" step="1" value="${current.size}" data-style-field="size"> <span data-size-value>${current.size}</span></label>
+    <label>Text <input type="color" value="${esc(current.textColor)}" data-style-field="textColor"></label>
+    <label>Active word <input type="color" value="${esc(current.activeColor)}" data-style-field="activeColor"></label>
+    <label>Outline <input type="color" value="${esc(current.outlineColor)}" data-style-field="outlineColor"></label>
+    <label>Font <input type="text" value="${esc(current.font)}" data-style-field="font"></label>
+    <label>Words per caption <select data-style-field="maxWords">${[1, 2, 3, 4, 5, 6].map((n) => option(n, String(n), current.maxWords === n)).join("")}</select></label>
+    <div class="actions"><button data-apply-style="${esc(d.id)}">Apply style &amp; re-render</button></div>
+    <p class="muted small">Re-render takes ~2x realtime. The old video is replaced only when the new render finishes.</p>
+  </div>`;
+}
+
+function previewBlockHtml(d) {
+  if (!previewOpen.has(d.id)) return "";
+  if (d.renderStatus !== "done" || !d.renderMp4) {
+    return `<div class="preview-block"><p class="muted">Preview appears here once the render finishes — the card refreshes on its own while rendering.</p></div>`;
+  }
+  const file = d.renderMp4.split(/[\\/]/).pop();
+  const srtFile = d.renderSrt ? d.renderSrt.split(/[\\/]/).pop() : null;
+  return `<div class="preview-block">
+    <h4>Preview — this is the real render, not a mock</h4>
+    <video controls preload="metadata" src="/renders/${encodeURIComponent(file)}" style="width:100%;max-width:360px;aspect-ratio:9/16"></video>
+    <p class="muted small">Style: ${esc(captionStyleLabel(d.captionStyle?.styleId ?? "clean"))}${srtFile ? ` · <a href="/renders/${encodeURIComponent(srtFile)}" target="_blank" rel="noopener">Download captions (.srt)</a>` : ""}</p>
+    ${styleEditorHtml(d)}
+  </div>`;
+}
+
+// Fill one style-editor field from a preset (when the user picks a
+// different preset, the rest of the form follows it).
+function setEditorField(editor, name, value) {
+  const input = editor.querySelector(`[data-style-field="${name}"]`);
+  if (!input) return;
+  input.value = value;
+  if (name === "size") {
+    const label = editor.querySelector("[data-size-value]");
+    if (label) label.textContent = value;
+  }
+}
+
 async function loadDrafts() {
   await ensureNiches();
+  if (previewOpen.size) await ensureCaptionStyles();
   const [status, draftsRes] = await Promise.all([api("/api/status"), api("/api/drafts")]);
   const allDrafts = draftsRes.drafts ?? [];
   // A render can fail (or finish) between the click and the refresh:
@@ -397,6 +495,7 @@ async function loadDrafts() {
         <h3>${esc(d.title)}</h3>
         <p>${esc(d.shape)}, ${d.durationS} seconds · ${d.score}x${d.page ? ` · ${esc(d.page)}` : ""}${d.source ? ` · Source: ${esc(sourceLabel(d.source))}` : ""}</p>
         <p class="muted small">Niche: ${esc(nicheLabel(d.niche ?? "general"))}${goesToText(d.niche ?? "general") ? ` · ${esc(goesToText(d.niche ?? "general"))}` : ""}</p>
+        ${d.captionStyle ? `<p class="muted small">Caption style: ${esc(captionStyleLabel(d.captionStyle.styleId))}</p>` : ""}
         <p class="muted">Hook: “${esc(d.hook)}”</p>
         ${d.style ? `<p class="muted small">Style: ${esc(d.style.tone)}</p>` : ""}
         ${d.quality ? `<p class="small">Quality (Muse): <strong>${esc(d.quality.verdict)}</strong> — ${esc(d.quality.verdictLine)}${d.quality.blocked ? " Posting is blocked." : ""}</p>` : ""}
@@ -415,6 +514,7 @@ async function loadDrafts() {
           <ul class="caps">${d.history.map((h) => `<li><code>${new Date(h.at).toLocaleString()}</code> <strong>${esc(h.event)}</strong>${h.detail ? ` — ${esc(h.detail)}` : ""}</li>`).join("")}</ul>
         </details>` : ""}
         ${d.renderStatus ? `<p class="muted small">Render: ${esc(d.renderStatus)}${d.renderStatus === "done" && d.renderMp4 ? ` — <a href="/renders/${encodeURIComponent(d.renderMp4.split(/[\\/]/).pop())}" target="_blank" rel="noopener">Open video</a> (${esc(d.renderMp4)})` : ""}${d.renderStatus === "failed" && d.renderError ? ` — ${esc(d.renderError)}` : ""}</p>` : ""}
+        ${previewBlockHtml(d)}
         ${draftFeedbackHtml(d.id)}
         ${d.status === "waiting"
           ? `<div class="actions">
@@ -423,13 +523,14 @@ async function loadDrafts() {
                <button data-reject="${esc(d.id)}">Reject</button>
                <button data-regenerate="${esc(d.id)}">Regenerate script + captions</button>
                <button data-render="${esc(d.id)}">Render captions</button>
+               <button data-preview="${esc(d.id)}">Preview video</button>
              </div>`
           : `<p class="done">${draftDoneText(d)}</p>
              ${!d.script || !d.captions?.lines?.length
                ? `<div class="actions"><button data-regenerate="${esc(d.id)}">Regenerate script + captions</button></div>`
                : ""}
              ${d.status === "approved" || d.status === "posted-now"
-               ? `<div class="actions"><button data-render="${esc(d.id)}">Render captions</button></div>`
+               ? `<div class="actions"><button data-render="${esc(d.id)}">Render captions</button><button data-preview="${esc(d.id)}">Preview video</button></div>`
                : ""}`}
       </div>`).join("")
     : `<p class="muted">No drafts yet — run today's picks.</p>`;
@@ -469,6 +570,88 @@ async function loadDrafts() {
       } catch (err) {
         setDraftFeedback(id, "error", `Couldn't reach the server (${err.message}) — nothing changed. Try again.`);
       }
+      await refresh();
+    }));
+
+  // Preview video: opens the preview block on the card. If the
+  // draft has no finished render yet, this starts one — the preview
+  // opens on the real render when it lands (the 10s poll refreshes
+  // the card). Closing the preview just hides the block; the render
+  // stays. Works on waiting drafts too, so the video can be checked
+  // BEFORE approving it for a scheduled post.
+  document.querySelectorAll("[data-preview]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const id = b.dataset.preview;
+      if (previewOpen.has(id)) {
+        previewOpen.delete(id);
+        await loadDrafts();
+        return;
+      }
+      previewOpen.add(id);
+      const draft = allDrafts.find((d) => d.id === id);
+      if (draft?.renderStatus !== "done") {
+        b.disabled = true;
+        b.textContent = "Rendering…";
+        try {
+          const res = await api(`/api/drafts/${encodeURIComponent(id)}/render`, "POST");
+          if (res.status === "rendering" && !res.error) setDraftFeedback(id, "ok", "Render started in the background (takes ~2x realtime) — the preview appears here when it finishes. Demo background — replace with real footage before publishing.");
+          else if (res.status === "rendering") setDraftFeedback(id, "error", "Render already in progress for this draft — refresh in a bit.");
+          else if (res.error) setDraftFeedback(id, "error", `Render failed: ${res.error}`);
+        } catch (err) {
+          setDraftFeedback(id, "error", `Couldn't reach the server (${err.message}) — nothing changed. Try again.`);
+        }
+      }
+      await refresh();
+    }));
+
+  // Picking a different preset fills the rest of the style form
+  // with that preset's defaults; the user can then tweak any field.
+  document.querySelectorAll("[data-style-field='preset']").forEach((sel) =>
+    sel.addEventListener("change", () => {
+      const ed = sel.closest("[data-style-editor]");
+      if (!ed) return;
+      const p = captionStyleById(sel.value);
+      for (const [name, value] of [["position", p.position], ["animation", p.animation], ["size", p.size], ["textColor", p.textColor], ["activeColor", p.activeColor], ["outlineColor", p.outlineColor], ["font", p.font], ["maxWords", p.maxWords]]) {
+        setEditorField(ed, name, value);
+      }
+    }));
+
+  // Live size label while the slider moves.
+  document.querySelectorAll("[data-style-field='size']").forEach((slider) =>
+    slider.addEventListener("input", () => {
+      const ed = slider.closest("[data-style-editor]");
+      if (ed) setEditorField(ed, "size", slider.value);
+    }));
+
+  // Apply style & re-render: saves the style on the draft (which
+  // clears the old render — it was burned with the old style),
+  // then starts a fresh render. The preview stays open and shows
+  // the new video when it lands.
+  document.querySelectorAll("[data-apply-style]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const id = b.dataset.applyStyle;
+      const ed = b.closest("[data-style-editor]");
+      const val = (name) => ed?.querySelector(`[data-style-field="${name}"]`)?.value;
+      b.disabled = true;
+      b.textContent = "Applying…";
+      const res = await api(`/api/drafts/${encodeURIComponent(id)}/caption-style`, "PATCH", {
+        styleId: val("preset"),
+        position: val("position"),
+        animation: val("animation"),
+        size: Number(val("size")),
+        textColor: val("textColor"),
+        activeColor: val("activeColor"),
+        outlineColor: val("outlineColor"),
+        font: val("font"),
+        maxWords: Number(val("maxWords")),
+      });
+      if (res.error) {
+        setDraftFeedback(id, "error", `Style not saved: ${res.error}`);
+        await refresh();
+        return;
+      }
+      setDraftFeedback(id, "ok", `Caption style set to ${captionStyleLabel(res.captionStyle.styleId)} — re-rendering to preview it.`);
+      await api(`/api/drafts/${encodeURIComponent(id)}/render`, "POST");
       await refresh();
     }));
 

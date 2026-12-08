@@ -54,6 +54,23 @@ function findBannedClaim(draft) {
 // Hook strength is a small deterministic heuristic, not a model
 // judgment: hooks that lead with a number, speak to "you", or ask a
 // question have measurably worked in this niche's fixture data.
+// Muse's caption-style suggestion for a draft — deterministic,
+// from the draft's niche (the page brain's tone, not a model call):
+// Finance reads best plain and trustworthy (Clean), Tech suits the
+// loud neon look (Neon), Fitness suits the word-by-word highlight
+// (Karaoke). It is a suggestion only: the draft card shows it, the
+// user picks any style, and the render uses what is stored.
+export function suggestCaptionStyle(draft) {
+  const niche = draft?.niche ?? "general";
+  const byNiche = {
+    finance: { styleId: "clean", reason: "Finance reads best plain and trustworthy." },
+    tech: { styleId: "neon", reason: "Tech suits the loud neon look." },
+    fitness: { styleId: "karaoke", reason: "Fitness suits the word-by-word highlight." },
+    general: { styleId: "clean", reason: "Clean works for any topic." },
+  };
+  return byNiche[niche] ?? byNiche.general;
+}
+
 export function hookStrength(hook) {
   if (!hook) return "missing";
   if (/\d/.test(hook) || /\?/.test(hook) || /\byou(r)?\b/i.test(hook)) return "strong";

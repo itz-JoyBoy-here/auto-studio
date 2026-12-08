@@ -40,10 +40,10 @@ test("subtitles path escaping handles the ':' in draft ids", () => {
   assert.equal(escapeSubtitlesPath("data/renders/draft-@financewala:salary.srt"), "'data/renders/draft-@financewala\\:salary.srt'");
 });
 
-test("buildFfmpegArgs targets 1080x1920, the draft duration, burned-in captions", () => {
+test("buildFfmpegArgs targets 1080x1920, the draft duration, burned-in .ass captions", () => {
   const args = buildFfmpegArgs({
     durationS: 28,
-    srtPath: "data/renders/draft-@financewala:503020.srt",
+    subsPath: "data/renders/draft-@financewala:503020.ass",
     bgPath: "/tmp/bg.png",
     outPath: "data/renders/draft-@financewala:503020.mp4",
   });
@@ -52,8 +52,10 @@ test("buildFfmpegArgs targets 1080x1920, the draft duration, burned-in captions"
   assert.equal(args[args.indexOf("-t") + 1], "28");
   const vf = args[args.indexOf("-vf") + 1];
   assert.match(vf, /crop=1080:1920/);
-  assert.match(vf, /subtitles='data\/renders\/draft-@financewala\\:503020\.srt'/);
-  assert.match(vf, /force_style='[^']*FontSize=11[^']*Alignment=2[^']*MarginV=30/);
+  assert.match(vf, /subtitles='data\/renders\/draft-@financewala\\:503020\.ass'/);
+  // The style lives inside the .ass file now, not in a force_style
+  // override — a style change re-renders with a new .ass.
+  assert.doesNotMatch(vf, /force_style/);
   assert.equal(args.at(-1), "data/renders/draft-@financewala:503020.mp4");
 });
 
@@ -122,7 +124,7 @@ test("ffmpegMissingMessage names this machine, gives Windows steps, never mentio
 
 // --- Integration: actually runs ffmpeg on a short synthetic draft ---
 
-test("integration: renderDraft produces a real 1080x1920 MP4 + .srt for a 3s draft", async (t) => {
+test("integration: renderDraft produces a real 1080x1920 MP4 + .srt + .ass for a 3s draft", async (t) => {
   if (!ffmpegAvailable()) t.skip("ffmpeg not installed");
   const outDir = mkdtempSync(join(tmpdir(), "picks-studio-render-test-"));
   t.after(() => rmSync(outDir, { recursive: true, force: true }));
@@ -132,13 +134,21 @@ test("integration: renderDraft produces a real 1080x1920 MP4 + .srt for a 3s dra
     script: "one two three four five six seven eight",
     durationS: 3,
     captions: buildCaptionPlan({ hook: "Hook.", text: "one two three four five six seven eight" }, 3),
+    captionStyle: { styleId: "karaoke" },
   };
-  const { mp4, srt, durationS } = await renderDraft(draft, { outDir });
+  const { mp4, srt, ass, durationS, styleId } = await renderDraft(draft, { outDir });
   assert.equal(durationS, 3);
+  assert.equal(styleId, "karaoke");
   assert.ok(existsSync(mp4), "mp4 exists");
   assert.ok(existsSync(srt), "srt exists");
+  assert.ok(existsSync(ass), "ass exists");
   assert.ok(statSync(mp4).size > 10_000, `mp4 is non-trivial (${statSync(mp4).size} bytes)`);
   assert.match(readFileSync(srt, "utf8"), /one two three four five/);
+  // The .ass carries the karaoke style: yellow active word, one
+  // Dialogue event per word.
+  const assText = readFileSync(ass, "utf8");
+  assert.match(assText, /&H0000E5FF&/);
+  assert.ok(assText.split("\n").filter((l) => l.startsWith("Dialogue:")).length >= 8);
   // ffprobe: 1080x1920, duration == draft duration.
   const probe = spawnSync(
     "ffprobe",

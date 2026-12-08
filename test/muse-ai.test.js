@@ -5,6 +5,7 @@ import {
   platformCopy,
   dashboardInsights,
   hookStrength,
+  suggestCaptionStyle,
   DURATION_WINDOW_S,
 } from "../src/muse-ai.js";
 
@@ -153,4 +154,17 @@ test("dashboardInsights is computed from real dashboard numbers", () => {
   });
   assert.match(empty, /No picks today yet/);
   assert.match(empty, /No approval streak yet/);
+});
+
+test("suggestCaptionStyle picks a style per niche, always with a reason", () => {
+  assert.equal(suggestCaptionStyle({ niche: "finance" }).styleId, "clean");
+  assert.equal(suggestCaptionStyle({ niche: "tech" }).styleId, "neon");
+  assert.equal(suggestCaptionStyle({ niche: "fitness" }).styleId, "karaoke");
+  assert.equal(suggestCaptionStyle({}).styleId, "clean");
+  assert.equal(suggestCaptionStyle({ niche: "unknown" }).styleId, "clean");
+  for (const niche of ["finance", "tech", "fitness", "general"]) {
+    const s = suggestCaptionStyle({ niche });
+    assert.equal(typeof s.reason, "string");
+    assert.ok(s.reason.length > 0);
+  }
 });

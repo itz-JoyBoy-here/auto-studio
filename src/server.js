@@ -14,6 +14,7 @@ import { runMake } from "./make-flow.js";
 import { repairStaleDrafts, regenerateDraft, repairPageHygiene } from "./draft-repair.js";
 import { runSchedulerTick, maybeFirstBootMake, maybeRefreshLegacyPicks } from "./scheduler.js";
 import { renderDraft, rendersDir } from "./render.js";
+import { validateCaptionStyle, captionStyleList } from "./caption-styles.js";
 import {
   recordDecision,
   toggleAutopilot,
@@ -22,7 +23,7 @@ import {
   approveNextAtPostingTime,
   nextPostingTime,
 } from "./autopilot.js";
-import { qualityReview } from "./muse-ai.js";
+import { qualityReview, suggestCaptionStyle } from "./muse-ai.js";
 import { getProviderStatus } from "./ai-provider.js";
 import { hasPosted, historyFor, addHistory } from "./lifecycle.js";
 import {
@@ -150,9 +151,10 @@ async function handleRequest(req, res, url) {
   }
   if (url.pathname === "/api/drafts" && req.method === "GET") {
     // Each draft carries its Muse quality verdict (computed live, so
-    // it never goes stale) alongside its lifecycle history.
+    // it never goes stale) and its Muse caption-style suggestion
+    // alongside its lifecycle history.
     return send(res, 200, {
-      drafts: state.drafts.map((d) => ({ ...d, quality: qualityReview(d) })),
+      drafts: state.drafts.map((d) => ({ ...d, quality: qualityReview(d), captionSuggestion: suggestCaptionStyle(d) })),
     });
   }
   // Lifecycle history for one draft — the audit trail (created,
@@ -226,6 +228,39 @@ async function handleRequest(req, res, url) {
     const learned = learnFromDecisions(state);
     return send(res, 200, { draft, approvalsInRow: state.approvalsInRow, crossPosts, learned: learned.learned });
   }
+  // Caption styles (Neon-inspired, see docs/NEON_EVIDENCE.md):
+  // the named presets the preview editor offers. The full resolved
+  // style lives on each draft as captionStyle.
+  if (url.pathname === "/api/caption-styles" && req.method === "GET") {
+    return send(res, 200, { styles: captionStyleList() });
+  }
+
+  // Change a draft's caption style. The stored render (if any) was
+  // burned with the old style, so it is cleared — the card shows no
+  // video until the draft is re-rendered with the new style. The
+  // old files stay on disk but are no longer the draft's render.
+  const styleMatch = url.pathname.match(/^\/api\/drafts\/(.+)\/caption-style$/);
+  if (styleMatch && req.method === "PATCH") {
+    const draft = state.drafts.find((d) => d.id === decodeURIComponent(styleMatch[1]));
+    if (!draft) return send(res, 404, { error: "Draft not found" });
+    if (rendering.has(draft.id)) {
+      return send(res, 409, { error: "Render in progress for this draft — change the style after it finishes" });
+    }
+    const body = await readJsonBody(req);
+    if (!body) return send(res, 400, { error: "Invalid JSON body." });
+    const style = validateCaptionStyle(body);
+    draft.captionStyle = style;
+    draft.renderStatus = null;
+    delete draft.renderMp4;
+    delete draft.renderSrt;
+    delete draft.renderAss;
+    delete draft.renderedAt;
+    delete draft.renderError;
+    addHistory(draft, "caption-style", `Caption style set to ${style.styleId} (re-render to preview it).`);
+    saveState(state);
+    return send(res, 200, { ok: true, draftId: draft.id, captionStyle: style });
+  }
+
   // Render a draft's captions into a real 1080x1920 MP4. Honest limit:
   // the background is a generated demo gradient, not real footage
   // (see src/render.js). Non-blocking: the request returns 202 at once
@@ -258,9 +293,10 @@ async function handleRequest(req, res, url) {
             d.renderStatus = "done";
             d.renderMp4 = result.mp4;
             d.renderSrt = result.srt;
+            d.renderAss = result.ass;
             d.renderedAt = new Date().toISOString();
             delete d.renderError;
-            addHistory(d, "rendered", `Rendered to ${result.mp4} (1080x1920, demo background).`);
+            addHistory(d, "rendered", `Rendered to ${result.mp4} (1080x1920, style: ${result.styleId}, demo background).`);
             saveState(s);
           }
           console.log(`render done: ${draftId} → ${result.mp4}`);
@@ -417,7 +453,7 @@ async function handleRequest(req, res, url) {
   // --- Rendered videos ---
   // A finished render's file is linked from its draft card, so the
   // user can open the video straight from the app instead of copying
-  // a path into a player. Only .mp4/.srt files directly inside
+  // a path into a player. Only .mp4/.srt/.ass files directly inside
   // data/renders are served; the name is allow-listed so a crafted
   // path (../, absolute, other extensions) can never escape that
   // directory. Renders are the user's own draft output, and the app
@@ -425,7 +461,7 @@ async function handleRequest(req, res, url) {
   const renderFileMatch = url.pathname.match(/^\/renders\/([^/]+)$/);
   if (renderFileMatch && req.method === "GET") {
     const name = decodeURIComponent(renderFileMatch[1]);
-    if (!/^[A-Za-z0-9.@_:-]+\.(mp4|srt)$/.test(name)) return send(res, 404, "Not found", "text/plain");
+    if (!/^[A-Za-z0-9.@_:-]+\.(mp4|srt|ass)$/.test(name)) return send(res, 404, "Not found", "text/plain");
     const filePath = join(rendersDir, name);
     if (!filePath.startsWith(rendersDir) || !existsSync(filePath)) return send(res, 404, "Not found", "text/plain");
     return send(res, 200, readFileSync(filePath), name.endsWith(".mp4") ? "video/mp4" : "text/plain");
