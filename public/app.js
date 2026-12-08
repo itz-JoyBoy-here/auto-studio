@@ -286,6 +286,19 @@ async function loadPicks() {
 async function loadDrafts() {
   const [status, draftsRes] = await Promise.all([api("/api/status"), api("/api/drafts")]);
   const allDrafts = draftsRes.drafts ?? [];
+  // A render can fail (or finish) between the click and the refresh:
+  // never let a stale "Render started" banner sit next to the draft's
+  // real render outcome. Reconcile stored feedback with renderStatus
+  // on every render of the drafts view, so a fast failure (e.g.
+  // FFmpeg missing on the machine) shows the failure, not the
+  // "started" message it raced with.
+  for (const d of allDrafts) {
+    const fb = draftFeedback[d.id];
+    if (fb && fb.text.startsWith("Render started in the background")) {
+      if (d.renderStatus === "failed") setDraftFeedback(d.id, "error", `Render failed: ${d.renderError ?? "unknown error"}`);
+      else if (d.renderStatus === "done") setDraftFeedback(d.id, "ok", `Rendered (demo background — replace with real footage before publishing): ${d.renderMp4 ?? ""}`);
+    }
+  }
   // Filter options never show a blank/undefined page — a draft with
   // no page is bad data for the hygiene repair, not a filter choice.
   const pages = [...new Set(allDrafts.map((d) => d.page))].filter(Boolean).sort();

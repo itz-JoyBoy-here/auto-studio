@@ -117,7 +117,9 @@ async function loadApp(fixtures, hash = "#drafts") {
   vm.runInContext(appJs, ctx, { filename: "app.js" });
   // The loaders are async — give them time to fetch and render.
   await new Promise((r) => setTimeout(r, 100));
-  return { elements, get: (id) => elements.get(id)?.innerHTML ?? "" };
+  // Return the vm context too, so a test can seed module state (e.g.
+  // stored per-draft feedback) and re-run a loader in the same page.
+  return { elements, get: (id) => elements.get(id)?.innerHTML ?? "", ctx };
 }
 
 function baseFixtures(drafts, aiMode = "in-app") {
@@ -234,4 +236,59 @@ test("dashboard AI status line matches the provider mode (live)", async () => {
   const { get } = await loadApp(baseFixtures([waitingDraft()], "live"), "#dashboard");
   const html = get("dashboard");
   assert.match(html, /Muse AI: live \(Meta Model API, model muse-spark-1\.3\)/);
+});
+
+test("a failed render replaces the stale 'started' banner with the failure", async () => {
+  // Live Chrome re-test, 2026-12-08: the click set "Render started in
+  // the background", the background render then failed at once
+  // (FFmpeg missing), and the stale banner stayed next to the
+  // "Render: failed" line. loadDrafts must reconcile the two.
+  const failed = {
+    ...waitingDraft(),
+    status: "approved",
+    renderStatus: "failed",
+    renderError: "FFmpeg is not installed on this machine (ffmpeg not found) — rendering needs FFmpeg.",
+  };
+  const { get, ctx } = await loadApp(baseFixtures([failed]));
+  vm.runInContext(
+    `draftFeedback["draft-@financewala:salary"] = { kind: "ok", text: "Render started in the background (takes ~2x realtime) — refresh in a bit; the draft will show Rendered when done. Demo background — replace with real footage before publishing." };`,
+    ctx,
+  );
+  await vm.runInContext("loadDrafts()", ctx);
+  const html = get("drafts");
+  assert.doesNotMatch(html, /Render started in the background/);
+  assert.match(html, /Render failed: FFmpeg is not installed on this machine/);
+  assert.match(html, /Render: failed — FFmpeg is not installed on this machine/);
+});
+
+test("a finished render replaces the stale 'started' banner with the done message", async () => {
+  const done = {
+    ...waitingDraft(),
+    status: "approved",
+    renderStatus: "done",
+    renderMp4: "data/renders/draft-@financewala:salary.mp4",
+  };
+  const { get, ctx } = await loadApp(baseFixtures([done]));
+  vm.runInContext(
+    `draftFeedback["draft-@financewala:salary"] = { kind: "ok", text: "Render started in the background (takes ~2x realtime) — refresh in a bit; the draft will show Rendered when done. Demo background — replace with real footage before publishing." };`,
+    ctx,
+  );
+  await vm.runInContext("loadDrafts()", ctx);
+  const html = get("drafts");
+  assert.doesNotMatch(html, /Render started in the background/);
+  assert.match(html, /Rendered \(demo background/);
+  assert.match(html, /Render: done — data\/renders\/draft-@financewala:salary\.mp4/);
+});
+
+test("a still-running render keeps the 'started' banner", async () => {
+  const rendering = { ...waitingDraft(), status: "approved", renderStatus: "rendering" };
+  const { get, ctx } = await loadApp(baseFixtures([rendering]));
+  vm.runInContext(
+    `draftFeedback["draft-@financewala:salary"] = { kind: "ok", text: "Render started in the background (takes ~2x realtime) — refresh in a bit; the draft will show Rendered when done. Demo background — replace with real footage before publishing." };`,
+    ctx,
+  );
+  await vm.runInContext("loadDrafts()", ctx);
+  const html = get("drafts");
+  assert.match(html, /Render started in the background/);
+  assert.match(html, /Render: rendering/);
 });
