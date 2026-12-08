@@ -1,9 +1,8 @@
 // Caption plan — the honest analogue of burned-in captions.
-// This project renders no video, so it claims no burned-in captions
-// anywhere. What a draft gets instead is a word-timed caption plan:
-// the hook text plus caption lines with start/end times, sized for
-// 9:16, plus an .srt-style track the UI shows and a creator can use
-// when the video is actually made.
+// The plan itself is word-timed (hook + lines + .srt-style track,
+// sized for 9:16) and src/render.js burns it into a real MP4 — but
+// onto a generated demo background, not real footage, because this
+// project has no source video. The plan's note says exactly that.
 //
 // Pure and deterministic: the script's words are spread evenly across
 // the reel's duration, grouped into short lines (max 5 words) so each
@@ -49,6 +48,6 @@ export function buildCaptionPlan(script, durationS) {
     format: "9:16",
     lines,
     srt,
-    note: "Caption plan only — no video is rendered and no captions are burned in.",
+    note: "Caption plan — burned in by the render step (src/render.js) onto a generated demo background, not real footage. Replace the background with real footage before publishing.",
   };
 }

@@ -9,6 +9,7 @@ import { config } from "./config.js";
 import { loadState, saveState } from "./store.js";
 import { loadBrains } from "./brain.js";
 import { runDailyPick } from "./picks.js";
+import { renderDraft } from "./render.js";
 import {
   recordDecision,
   toggleAutopilot,
@@ -72,6 +73,20 @@ const server = createServer(async (req, res) => {
     recordDecision(state, action !== "reject");
     saveState(state);
     return send(res, 200, { draft, approvalsInRow: state.approvalsInRow });
+  }
+  // Render a draft's captions into a real 1080x1920 MP4. Honest limit:
+  // the background is a generated demo gradient, not real footage
+  // (see src/render.js). Takes seconds — the request waits for ffmpeg.
+  const renderMatch = url.pathname.match(/^\/api\/drafts\/(.+)\/render$/);
+  if (renderMatch && req.method === "POST") {
+    const draft = state.drafts.find((d) => d.id === decodeURIComponent(renderMatch[1]));
+    if (!draft) return send(res, 404, { error: "Draft not found" });
+    try {
+      const result = await renderDraft(draft);
+      return send(res, 200, { ...result, demoBackground: true, note: "Demo background — replace with real footage before publishing." });
+    } catch (err) {
+      return send(res, 500, { error: err.message });
+    }
   }
   if (url.pathname === "/api/autopilot/toggle" && req.method === "POST") {
     const result = toggleAutopilot(state, config.autopilotUnlockStreak);

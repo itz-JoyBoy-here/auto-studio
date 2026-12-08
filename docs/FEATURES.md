@@ -113,20 +113,48 @@ prose.
 Also in the sample `/katran:make` output: "Rendered 3 reels, 9:16, captions —
 done".
 
-**How it works in auto-studio — honest analogue, NOT burned-in captions.** This
-project renders no video, so nothing here burns captions into anything.
-`src/captions.js` — pure, deterministic `buildCaptionPlan(script, durationS)`:
-hook text + word-timed caption lines (≤5 words per line, starting at 0, last line
-ending exactly at the reel duration) + an `.srt`-style track, labelled `9:16`.
-Every plan carries the note "Caption plan only — no video is rendered and no
-captions are burned in." Drafts carry `captions`; the UI shows the plan in a
-`<details>` block.
+**How it works in auto-studio — captions really are burned in now, onto a
+demo background.** `src/captions.js` — pure, deterministic
+`buildCaptionPlan(script, durationS)`: hook text + word-timed caption lines
+(≤5 words per line, starting at 0, last line ending exactly at the reel
+duration) + an `.srt`-style track, labelled `9:16`. `src/render.js` (CLI:
+`npm run render -- <draft-id>`, script `"render": "node src/render.js"`)
+takes a draft from `data/state.json`, writes its plan to a real `.srt`
+(reusing `captions.js` — no caption logic duplicated; a draft with no
+stored plan gets one rebuilt from its script + duration), and shells out
+to the system `ffmpeg` binary (no new npm dependencies) to produce a
+1080x1920 H.264 MP4 with the captions burned in via the subtitles filter
+(white Noto Sans on a dark box, bottom-centre). Every plan's note now
+says the captions are burned in by the render step onto a generated demo
+background, not real footage. The UI has a **Render captions** button per
+draft and `POST /api/drafts/:id/render` returns the output paths.
 
-**Verified:** tests pass (timing, determinism, SRT); live check — drafts have
-7–9 caption lines, last line end == duration (34s / 28s / 41s), `.srt` present.
+**Honest limit — demo background, no real footage.** This project has no
+source video (fixture data only), so the video track is a generated
+FFmpeg lavfi gradient (1440x2560, slow crop-pan for subtle motion) — a
+placeholder, not content. The captions and their timing are the draft's
+real ones; the picture behind them is not. Code comments, CLI output,
+API responses, the UI alert and this doc all say so. Replace the
+background with real footage before publishing anything rendered here.
+Rendering is slow on this VM (~75s for a 34s clip, ~2x realtime) and the
+server endpoint waits for ffmpeg to finish. A failed encode deletes any
+partial output and exits non-zero; a missing/unknown draft id prints
+usage and exits non-zero.
 
-**Not built yet:** real video rendering with burned-in captions. That needs a
-renderer (e.g. FFmpeg) and is not in this project.
+**Verified:** `npm test` — 25 pass, 0 fail (incl. SRT generation, arg
+validation, ffmpeg command construction, and a 3s integration render
+asserting a real 1080x1920 MP4 exists). Live check — fresh `npm run
+make`, then `npm run render -- draft-@financewala:salary`: ffprobe
+1080x1920, duration 34.000000s, 409,467 bytes; frames inspected by eye
+at 2s ("Your salary didn't shrink. Your"), 9s ("Why your salary feels
+smaller") and 32s ("one thing to do today.") — all single-line, white
+on black box, bottom-centre, fully readable. `POST
+/api/drafts/draft-@financewala:503020/render` → 200, 28s MP4, 387,081
+bytes.
+
+**Not built yet:** real footage as the video track. That needs a real
+collector / source video to composite over — see "What can be done for
+each remaining item" below.
 
 ## 5. Muse make command (`muse:make`)
 
@@ -167,13 +195,16 @@ Next post 13:00. Autopilot is off.
   - The 100-rupee-a-day habit (@financewala, 3.8x, 41s)
 ```
 
-**Not built yet:** "Rendered 3 reels" — this project renders no video, so the
-make output honestly omits that line.
+**Not built yet:** "Rendered 3 reels" — `npm run make` still does not
+render; rendering is a separate step (`npm run render -- <draft-id>`),
+one draft at a time, because it takes ~2x realtime on this VM and the
+background is a demo gradient, not footage.
 
 ## Verification summary (2026-12-08, before commit)
 
-- `npm test`: **13 pass, 0 fail** (4 original scoring/autopilot tests + 9 new
-  feature tests in `test/features.test.js`).
+- `npm test`: **25 pass, 0 fail** (13 original + 9 feature tests + 12 new
+  render tests in `test/render.test.js`, incl. a 3s integration render
+  asserting a real 1080x1920 MP4; the suite takes ~8s).
 - `npm run make` fresh: 3 drafts created with scripts + caption plans.
 - Server (port 3101) curl checks: `/api/status` (streak 0/10, locked,
   `nextPostingTime: "13:00"`), `/api/brains` (4 guidelines, 2 pages),
@@ -184,8 +215,50 @@ make output honestly omits that line.
   reject → streak 0, autopilot off.
 - State left clean: fresh `npm run make` — 3 waiting drafts, streak 0,
   autopilot off.
+- Render verified 2026-12-08 (see feature 4): `npm run render --
+  draft-@financewala:salary` → 1080x1920, 34.000000s, 409,467 bytes;
+  frames at 2s / 9s / 32s inspected by eye — captions readable,
+  bottom-centre. `POST /api/drafts/:id/render` → 200, 28s MP4. Renders
+  live in git-ignored `data/renders/`.
 - No "Claude" wording in `src/ public/ README.md docs/ package.json test/`
   (grep, 2026-12-08).
+
+## What can be done for each remaining item
+
+For every A–Z feature still not built: what it needs, and whether it is
+easy / medium / needs-the-user.
+
+- **Real collectors** (Instagram/YouTube niche-page reading) — **needs-the-user
+  (medium–hard).** Needs real account access: which Instagram/YouTube
+  accounts to read, and an approved connection (API keys/OAuth) for each.
+  Then a new module under `src/collectors/` behind the same `collect()`
+  shape as the fixture collector; scoring, drafts and the UI don't change.
+- **Real posting** (Instagram + YouTube together) — **needs-the-user
+  (medium).** Needs connected posting accounts plus the approval flow that
+  already exists (drafts wait; autopilot only after 10 approvals). A new
+  module under `src/destinations/` behind a `post(draft)` shape; the
+  "Post now" / "Approve" outcomes already map onto it. No posting until
+  accounts are connected.
+- **Real scheduler** (fire at posting times) — **easy.** Small: an
+  in-process timer in the server that calls the existing
+  `approveNextAtPostingTime()` at 13:00/19:30, or a cron job running
+  `npm run make` — no new dependency. Autopilot approval logic already
+  exists; only the trigger is missing.
+- **Dashboard / metrics** — **easy.** Counts straight from existing
+  state: picks per day, approval streak, drafts by status, scores. No new
+  data source needed; a read-only view over `data/state.json`.
+- **Posted page** — **easy.** List drafts whose status is `posted-now` /
+  `approved` with their scheduled times — the data already exists in
+  `data/state.json`; it is a filter + view, no new behaviour.
+- **Quality controller** — **medium, feasible without AI.** Rule-based
+  checks on drafts before posting: hook present and in the first 6
+  seconds, script length vs duration, caption lines ≤5 words, no banned
+  claims, duration within the reel range. Runs in `src/picks.js` /
+  `src/autopilot.js` before a draft becomes postable.
+- **Data deletion / Connections + paid / waitlist** — **N/A until real
+  accounts exist.** There are no connected accounts, tokens or payments
+  to delete, manage or charge for, so there is nothing to build here
+  yet; it becomes real work the moment the first account connects.
 
 ## What's left (remaining A–Z features, not in this batch)
 
@@ -194,8 +267,8 @@ make output honestly omits that line.
   niche-page reading.
 - **Real posting / scheduler** — no scheduler; autopilot approval is an explicit
   step only.
-- **Real video rendering** — no renderer; caption plans only, no burned-in
-  captions.
+- **Real video footage** — the render step burns real captions onto a generated
+  demo gradient; no real source footage is composited yet.
 - **Dashboard with metrics** — no analytics; only the picks/drafts views.
 - **Paid tool / waitlist** — not applicable to this open project.
 - **Data deletion / Connections page / least-access permissions** — no accounts

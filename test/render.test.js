@@ -1,0 +1,137 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, statSync, readFileSync, rmSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { buildCaptionPlan } from "../src/captions.js";
+import {
+  srtFromPlan,
+  escapeSubtitlesPath,
+  buildFfmpegArgs,
+  buildBackgroundArgs,
+  ffmpegAvailable,
+  renderDraft,
+  findDraft,
+  usageError,
+} from "../src/render.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// --- SRT generation from a caption plan ---
+
+test("srtFromPlan writes numbered, timestamped cues from the plan's lines", () => {
+  const plan = buildCaptionPlan({ hook: "Hook.", text: "one two three four five six seven" }, 14);
+  const srt = srtFromPlan(plan);
+  assert.match(srt, /^1\n00:00:00,000 --> 00:00:10,000\none two three four five\n\n2\n00:00:10,000 --> 00:00:14,000\nsix seven\n$/);
+  assert.equal(srt.split("\n\n").length, plan.lines.length);
+});
+
+test("srtFromPlan falls back to a stored plan.srt and rejects an empty plan", () => {
+  assert.equal(srtFromPlan({ srt: "1\n00:00:00,000 --> 00:00:01,000\nHi" }), "1\n00:00:00,000 --> 00:00:01,000\nHi\n");
+  assert.throws(() => srtFromPlan({ lines: [] }), /no lines and no \.srt/);
+});
+
+// --- FFmpeg command construction (no ffmpeg run) ---
+
+test("subtitles path escaping handles the ':' in draft ids", () => {
+  assert.equal(escapeSubtitlesPath("data/renders/draft-@financewala:salary.srt"), "'data/renders/draft-@financewala\\:salary.srt'");
+});
+
+test("buildFfmpegArgs targets 1080x1920, the draft duration, burned-in captions", () => {
+  const args = buildFfmpegArgs({
+    durationS: 28,
+    srtPath: "data/renders/draft-@financewala:503020.srt",
+    bgPath: "/tmp/bg.png",
+    outPath: "data/renders/draft-@financewala:503020.mp4",
+  });
+  assert.ok(args.includes("libx264"));
+  assert.ok(args.includes("yuv420p"));
+  assert.equal(args[args.indexOf("-t") + 1], "28");
+  const vf = args[args.indexOf("-vf") + 1];
+  assert.match(vf, /crop=1080:1920/);
+  assert.match(vf, /subtitles='data\/renders\/draft-@financewala\\:503020\.srt'/);
+  assert.match(vf, /force_style='[^']*FontSize=11[^']*Alignment=2[^']*MarginV=30/);
+  assert.equal(args.at(-1), "data/renders/draft-@financewala:503020.mp4");
+});
+
+test("buildBackgroundArgs generates one frame from the lavfi gradient", () => {
+  const args = buildBackgroundArgs("/tmp/bg.png");
+  assert.deepEqual(args.slice(0, 4), ["-y", "-v", "error", "-f"]);
+  assert.ok(args.some((a) => a.includes("gradients=s=1440x2560")));
+  assert.equal(args.at(-1), "/tmp/bg.png");
+});
+
+test("findDraft returns the draft or null", () => {
+  const state = { drafts: [{ id: "a" }, { id: "b" }] };
+  assert.equal(findDraft(state, "b").id, "b");
+  assert.equal(findDraft(state, "zzz"), null);
+  assert.equal(findDraft({ drafts: [] }, "a"), null);
+});
+
+test("usageError states the usage and the problem", () => {
+  assert.match(usageError("missing draft id"), /Usage: node src\/render\.js <draft-id>/);
+  assert.match(usageError("missing draft id"), /missing draft id/);
+});
+
+// --- CLI argument validation (spawns the real CLI, runs no render) ---
+
+test("CLI with no draft id prints usage and exits non-zero", () => {
+  const res = spawnSync("node", [join(root, "src/render.js")], { encoding: "utf8" });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /Usage: node src\/render\.js <draft-id>/);
+  assert.match(res.stderr, /missing draft id/);
+});
+
+test("CLI with an unknown draft id prints an error and exits non-zero", () => {
+  const res = spawnSync("node", [join(root, "src/render.js"), "draft-does-not-exist"], { encoding: "utf8" });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /unknown draft id "draft-does-not-exist"/);
+});
+
+test("CLI with two arguments prints usage and exits non-zero", () => {
+  const res = spawnSync("node", [join(root, "src/render.js"), "a", "b"], { encoding: "utf8" });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, /expected one draft id/);
+});
+
+test("renderDraft rejects a draft without an id and when ffmpeg is missing", async () => {
+  await assert.rejects(() => renderDraft({}), /needs a draft with an id/);
+  await assert.rejects(
+    () => renderDraft({ id: "x", script: "hi", durationS: 3 }, { ffmpeg: "ffmpeg-definitely-not-here" }),
+    /ffmpeg not found/,
+  );
+});
+
+// --- Integration: actually runs ffmpeg on a short synthetic draft ---
+
+test("integration: renderDraft produces a real 1080x1920 MP4 + .srt for a 3s draft", async (t) => {
+  if (!ffmpegAvailable()) t.skip("ffmpeg not installed");
+  const outDir = mkdtempSync(join(tmpdir(), "picks-studio-render-test-"));
+  t.after(() => rmSync(outDir, { recursive: true, force: true }));
+  const draft = {
+    id: "test-render",
+    title: "Test render",
+    script: "one two three four five six seven eight",
+    durationS: 3,
+    captions: buildCaptionPlan({ hook: "Hook.", text: "one two three four five six seven eight" }, 3),
+  };
+  const { mp4, srt, durationS } = await renderDraft(draft, { outDir });
+  assert.equal(durationS, 3);
+  assert.ok(existsSync(mp4), "mp4 exists");
+  assert.ok(existsSync(srt), "srt exists");
+  assert.ok(statSync(mp4).size > 10_000, `mp4 is non-trivial (${statSync(mp4).size} bytes)`);
+  assert.match(readFileSync(srt, "utf8"), /one two three four five/);
+  // ffprobe: 1080x1920, duration == draft duration.
+  const probe = spawnSync(
+    "ffprobe",
+    ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,duration", "-of", "json", mp4],
+    { encoding: "utf8" },
+  );
+  assert.equal(probe.status, 0, probe.stderr);
+  const stream = JSON.parse(probe.stdout).streams[0];
+  assert.equal(stream.width, 1080);
+  assert.equal(stream.height, 1920);
+  assert.ok(Math.abs(Number(stream.duration) - 3) < 0.1, `duration ${stream.duration} ~= 3s`);
+});

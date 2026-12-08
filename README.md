@@ -17,21 +17,25 @@ unverified.
 npm install   # no dependencies yet — safe to skip
 npm start     # serves http://localhost:3000
 npm run make  # or run the full daily flow from the terminal (Muse make)
+npm run render -- <draft-id>  # burn a draft's captions into a real 1080x1920 MP4 (needs system ffmpeg; demo background, not real footage)
 ```
 
 Then open <http://localhost:3000>. Full guide: [`docs/LOCAL_SETUP.md`](docs/LOCAL_SETUP.md).
 
 ## Features built
 
-Katran's first 5 features, adapted honestly to this codebase (no real video
-rendering, no real collector/posting yet):
+Katran's first 5 features, adapted honestly to this codebase (no real
+collector/posting yet — but captions really are burned into video now,
+see feature 4):
 
 1. **Approval gate / Ask-first mode** — every draft waits for your OK.
 2. **Autopilot** — unlocks after 10 approvals in a row; approves the next draft
    at each posting time; pausable/off any time.
 3. **Brains** — per-page style profiles + a shared designer brain.
-4. **Caption plans** — word-timed caption plans for 9:16 (not burned-in
-   captions — this project renders no video).
+4. **Caption rendering** — `npm run render -- <draft-id>` burns a draft's
+   word-timed captions into a real 1080x1920 MP4 (system ffmpeg, no new
+   dependencies). Honest limit: the background is a generated demo
+   gradient, not real footage — replace it before publishing.
 5. **Muse make** — `npm run make` runs the full daily flow from the terminal.
 
 Evidence, how each works here, verification, and what's left:
@@ -64,6 +68,7 @@ src/
   picks.js         # the daily run: collect → score → pick → draft
   brain.js         # per-page style profiles + shared designer brain (data/brains.json)
   captions.js      # word-timed caption plan for a draft script (9:16, .srt-style)
+  render.js        # burn a draft's caption plan into a real 1080x1920 MP4 (system ffmpeg; demo gradient background, NOT real footage)
   autopilot.js     # approval streak + autopilot gate — pure logic
   make.js          # `npm run make`: the full daily flow from the terminal
   server.js        # HTTP + API only; no scoring logic lives here
@@ -93,6 +98,7 @@ Want to add a feature? Examples:
 | `POST` | `/api/drafts/:id/approve` | approve a draft for the next posting time |
 | `POST` | `/api/drafts/:id/post-now` | approve a draft to post now |
 | `POST` | `/api/drafts/:id/reject` | reject a draft (resets the streak, switches autopilot off) |
+| `POST` | `/api/drafts/:id/render` | burn a draft's captions into a real 1080x1920 MP4 (demo background — replace with real footage) |
 | `POST` | `/api/autopilot/toggle` | switch autopilot on/off (locked until 10 in a row) |
 | `POST` | `/api/autopilot/approve-next` | autopilot approves the next waiting draft for the next posting time |
 
@@ -130,9 +136,10 @@ reel-only evidence on Katran's side, not website-confirmed — see
   anything. Picks are topics + shapes; drafts are made fresh.
 - It does **not** post anything without approval. Autopilot is off by
   default and locked until 10 approvals in a row.
-- It does **not** render video or burn in captions. Each draft carries a
-  word-timed **caption plan** (hook + timed lines, 9:16, .srt-style) for
-  use when the video is actually made — the plan says so on the draft.
+- It does **not** use real footage. `npm run render` burns a draft's real
+  captions into a real 1080x1920 MP4 — but the picture behind them is a
+  generated demo gradient, labelled as such everywhere. Replace it with
+  real footage before publishing anything rendered here.
 - v1 ships with **example data only** (labelled as such in the UI). No real
   Instagram/YouTube connection yet — that is a future collector.
 

@@ -55,7 +55,7 @@ test("caption plan is word-timed, covers the whole reel, and is deterministic", 
   assert.ok(a.lines.every((l) => l.end > l.start));
   assert.ok(a.lines.every((l) => l.text.split(" ").length <= 5));
   assert.equal(a.lines.map((l) => l.text).join(" "), script.text);
-  assert.match(a.note, /no captions are burned in/);
+  assert.match(a.note, /demo background, not real footage/);
   assert.match(a.srt, /00:00:00,000 --> 00:00:10,000/);
 });
 
@@ -77,7 +77,7 @@ test("daily run drafts carry a script in the page's style and a caption plan", a
     assert.equal(d.style.page, d.page);
     assert.ok(d.captions.lines.length > 0);
     assert.equal(d.captions.lines.at(-1).end, d.durationS);
-    assert.match(d.captions.note, /no video is rendered/);
+    assert.match(d.captions.note, /demo background/);
   }
   // A second run does not re-draft the same picks.
   const second = await runDailyPick(state, config, defaultBrains());

@@ -58,6 +58,7 @@ async function refresh() {
                <button class="primary" data-post-now="${esc(d.id)}">Post now</button>
                <button data-approve="${esc(d.id)}">Approve for ${esc(status.nextPostingTime)}</button>
                <button data-reject="${esc(d.id)}">Reject</button>
+               <button data-render="${esc(d.id)}">Render captions</button>
              </div>`
           : `<p class="done">${draftDoneText(d)}</p>`}
       </div>`).join("")
@@ -80,6 +81,15 @@ async function refresh() {
     b.addEventListener("click", async () => { await api(`/api/drafts/${encodeURIComponent(b.dataset.postNow)}/post-now`, "POST"); refresh(); }));
   document.querySelectorAll("[data-reject]").forEach((b) =>
     b.addEventListener("click", async () => { await api(`/api/drafts/${encodeURIComponent(b.dataset.reject)}/reject`, "POST"); refresh(); }));
+  document.querySelectorAll("[data-render]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      b.textContent = "Rendering…";
+      const res = await api(`/api/drafts/${encodeURIComponent(b.dataset.render)}/render`, "POST");
+      if (res.error) alert(`Render failed: ${res.error}`);
+      else alert(`Rendered (demo background — replace with real footage before publishing):\n${res.mp4}`);
+      refresh();
+    }));
 }
 
 // Drafts made before scripts/caption plans existed have no scheduledFor;

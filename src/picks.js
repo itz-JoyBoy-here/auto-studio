@@ -22,7 +22,9 @@ export async function runDailyPick(state, cfg, brains = loadBrains()) {
   for (const pick of results.filter((r) => r.status === "picked")) {
     if (draftedIds.has(pick.id)) continue;
     // Script in the page's style (brain) + the shared guidelines, and
-    // a word-timed caption plan for the script. No video is rendered.
+    // a word-timed caption plan for the script. src/render.js can burn
+    // that plan into a real MP4 — onto a generated demo background,
+    // not real footage (this project has no source video yet).
     const pageBrain = getPageBrain(brains, pick.page);
     const script = writeScript(pick, pageBrain, brains.designer);
     newDrafts.push({
