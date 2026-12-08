@@ -1,0 +1,237 @@
+// UI render harness — loads the real public/app.js in Node with a
+// stubbed DOM + fetch, so the draft-card rendering can be tested
+// without a browser.
+//
+// Why this exists (live Chrome E2E, 2026-12-08): after the tester
+// approved/posted/rejected all three drafts, every action button was
+// gone from every draft card. That was by design for decided drafts
+// (only waiting drafts get buttons) — but it also meant an approved
+// draft could not be rendered, and there was no test pinning down
+// which buttons a card must show. These tests pin the contract:
+// waiting drafts always show all five actions (including after a
+// simulated full page reload), approved/posted drafts keep Render,
+// rejected drafts show their terminal text and no decision buttons.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const appJs = readFileSync(join(root, "public", "app.js"), "utf8");
+
+function stubElement(id) {
+  return {
+    id,
+    innerHTML: "",
+    textContent: "",
+    value: "",
+    disabled: false,
+    hidden: false,
+    dataset: {},
+    classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+    addEventListener() {},
+    setAttribute() {},
+    removeAttribute() {},
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    style: {},
+  };
+}
+
+function waitingDraft() {
+  return {
+    id: "draft-@financewala:salary",
+    pickId: "@financewala:salary",
+    page: "@financewala",
+    source: "fixture",
+    title: "Why your salary feels smaller every year",
+    shape: "Explainer",
+    durationS: 34,
+    hook: "Your salary didn't shrink. Your money did.",
+    score: 5.2,
+    script: "Your salary didn't shrink. Your money did. This is about: Why your salary feels smaller every year.",
+    beats: ["Hook (first 6 seconds): Your salary didn't shrink. Your money did."],
+    style: { tone: "Plain-spoken, rupee-first.", page: "@financewala" },
+    captions: {
+      lines: [{ start: 0, end: 3.78, text: "Your salary didn't shrink. Your" }],
+      note: "Caption plan only — no video is rendered and no captions are burned in.",
+    },
+    status: "waiting",
+    createdAt: "2026-12-08T06:00:00.000Z",
+    history: [{ event: "created", at: "2026-12-08T06:00:00.000Z", detail: "Draft created." }],
+    quality: {
+      verdict: "needs-work",
+      blocked: false,
+      verdictLine: "Needs work — postable, but: Duration 34s is outside the 45–60s window.",
+      originality: { pass: true, sourceId: "@financewala:salary", inspirationOnly: true },
+    },
+  };
+}
+
+function draftWithStatus(draft, status, extra = {}) {
+  return { ...draft, status, ...extra };
+}
+
+// Run app.js once in a fresh stub DOM, as a full page load would.
+// `fixtures` maps API paths to JSON bodies; `hash` is the starting
+// location hash. Returns the stub elements after the async loaders
+// have had a chance to run.
+async function loadApp(fixtures, hash = "#drafts") {
+  const elements = new Map();
+  const documentStub = {
+    getElementById: (id) => {
+      if (!elements.has(id)) elements.set(id, stubElement(id));
+      return elements.get(id);
+    },
+    querySelectorAll: () => [],
+  };
+  const fetchStub = async (url) => {
+    const path = String(url).split("?")[0];
+    const body = fixtures[path];
+    if (body === undefined) return { json: async () => ({ error: `no fixture for ${path}` }) };
+    return { json: async () => (typeof body === "function" ? body(url) : body) };
+  };
+  const ctx = {
+    document: documentStub,
+    fetch: fetchStub,
+    location: { hash },
+    history: { replaceState() {} },
+    window: { addEventListener() {} },
+    alert: () => {},
+    confirm: () => true,
+    console,
+    setTimeout,
+    clearTimeout,
+    URL,
+    Date,
+    JSON,
+    Math,
+    Promise,
+    encodeURIComponent,
+    decodeURIComponent,
+  };
+  ctx.window.document = documentStub;
+  vm.createContext(ctx);
+  vm.runInContext(appJs, ctx, { filename: "app.js" });
+  // The loaders are async — give them time to fetch and render.
+  await new Promise((r) => setTimeout(r, 100));
+  return { elements, get: (id) => elements.get(id)?.innerHTML ?? "" };
+}
+
+function baseFixtures(drafts, aiMode = "in-app") {
+  return {
+    "/api/status": {
+      approvalsInRow: 0,
+      autopilotUnlockStreak: 10,
+      autopilotUnlocked: false,
+      autopilot: false,
+      postingTimes: ["13:00", "19:30"],
+      nextPostingTime: "19:30",
+      lastRunAt: "2026-12-08T06:00:00.000Z",
+    },
+    "/api/dashboard": {
+      picksToday: 3,
+      picksSkipped: 16,
+      draftsTotal: drafts.length,
+      draftsByStatus: { waiting: 0, approved: 0, "posted-now": 0, rejected: 0 },
+      postedDrafts: 0,
+      postedCrossPosts: 0,
+      inProduction: 0,
+      approvalStreak: 0,
+      autopilotUnlockStreak: 10,
+      autopilot: false,
+      perPage: {},
+      perReelViews: [],
+      insights: "3 picks today.",
+    },
+    "/api/picks": { picks: [], example: true },
+    "/api/drafts": { drafts },
+    "/api/brains": { designer: { brandGuidelines: [] }, pages: {} },
+    "/api/connections": { connections: [] },
+    "/api/posted": { posted: [] },
+    "/api/permissions": { allowed: [], never: [], connections: [] },
+    "/api/ai/status": {
+      provider: "meta-model-api",
+      configured: aiMode === "live",
+      mode: aiMode,
+      baseUrl: "https://api.meta.ai/v1",
+      model: "muse-spark-1.3",
+      lastChecked: null,
+      lastError: null,
+    },
+  };
+}
+
+test("waiting draft card shows all five action buttons", async () => {
+  const { get } = await loadApp(baseFixtures([waitingDraft()]));
+  const html = get("drafts");
+  assert.match(html, /data-post-now="draft-@financewala:salary"/);
+  assert.match(html, /data-approve="draft-@financewala:salary"/);
+  assert.match(html, /data-reject="draft-@financewala:salary"/);
+  assert.match(html, /data-regenerate="draft-@financewala:salary"/);
+  assert.match(html, /data-render="draft-@financewala:salary"/);
+  assert.match(html, /Why your salary feels smaller every year/);
+  assert.match(html, /Script/);
+  assert.match(html, /Caption plan/);
+});
+
+test("buttons still render after a simulated full page reload", async () => {
+  // A reload is a fresh JS context + fresh stubs with the same server
+  // data: run the harness twice and assert both renders have buttons.
+  const fixtures = baseFixtures([waitingDraft()]);
+  const first = await loadApp(fixtures);
+  const second = await loadApp(fixtures);
+  for (const run of [first, second]) {
+    const html = run.get("drafts");
+    assert.match(html, /data-approve="draft-@financewala:salary"/);
+    assert.match(html, /data-post-now="draft-@financewala:salary"/);
+    assert.match(html, /data-reject="draft-@financewala:salary"/);
+    assert.match(html, /data-render="draft-@financewala:salary"/);
+  }
+});
+
+test("approved and posted drafts keep the Render button, but no decision buttons", async () => {
+  const base = waitingDraft();
+  const approved = draftWithStatus(base, "approved", { scheduledFor: "19:30", approvedBy: "you" });
+  const posted = draftWithStatus(
+    { ...base, id: "draft-@financewala:503020" },
+    "posted-now",
+  );
+  const { get } = await loadApp(baseFixtures([approved, posted]));
+  const html = get("drafts");
+  assert.match(html, /Approved ✓ for 19:30/);
+  assert.match(html, /Posted now \(simulated — no real posting yet\)/);
+  // Render is a production step, not a decision: available on decided drafts.
+  assert.match(html, /data-render="draft-@financewala:salary"/);
+  assert.match(html, /data-render="draft-@financewala:503020"/);
+  // No decision buttons on decided drafts.
+  assert.doesNotMatch(html, /data-approve="/);
+  assert.doesNotMatch(html, /data-post-now="/);
+  assert.doesNotMatch(html, /data-reject="/);
+});
+
+test("rejected draft shows terminal text and no action buttons", async () => {
+  const rejected = draftWithStatus(waitingDraft(), "rejected");
+  const { get } = await loadApp(baseFixtures([rejected]));
+  const html = get("drafts");
+  assert.match(html, /Rejected/);
+  assert.doesNotMatch(html, /data-approve="/);
+  assert.doesNotMatch(html, /data-post-now="/);
+  assert.doesNotMatch(html, /data-reject="/);
+  assert.doesNotMatch(html, /data-render="/);
+});
+
+test("dashboard AI status line matches the provider mode (in-app)", async () => {
+  const { get } = await loadApp(baseFixtures([waitingDraft()], "in-app"), "#dashboard");
+  const html = get("dashboard");
+  assert.match(html, /Muse AI: in-app — no API key set; live only with MODEL_API_KEY/);
+  assert.doesNotMatch(html, /Muse AI: live/);
+});
+
+test("dashboard AI status line matches the provider mode (live)", async () => {
+  const { get } = await loadApp(baseFixtures([waitingDraft()], "live"), "#dashboard");
+  const html = get("dashboard");
+  assert.match(html, /Muse AI: live \(Meta Model API, model muse-spark-1\.3\)/);
+});

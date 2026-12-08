@@ -46,6 +46,21 @@ Katran's first 5 features, adapted honestly to this codebase (no real
 collector/posting yet — but captions really are burned into video now,
 see feature 4), plus the next 5:
 
+> **Defect fixes, 2026-12-08:** a full live Chrome end-to-end test on
+> the user's Windows machine found 7 defects; all are fixed and
+> regression-tested in this tree — draft actions now stay available
+> (Render works on approved/posted drafts too), dashboard counts and
+> the approval streak derive from one consistent state (mutations are
+> serialized, the scheduler tick never overwrites a newer save), page
+> hygiene is repaired on boot (no more "undefined"/blank brains),
+> picks show their source and legacy 6-pick state refreshes to the 19
+> multi-source picks, and the Dashboard shows an honest Muse AI status
+> line (`in-app` without a key, `live` only with one). Details in
+> `docs/FEATURES.md` ("Defect fixes" section). If your local state is
+> mutated from that test, reset it: delete `data/state.json`,
+> `data/brains.json`, `data/connections.json` (NOT the whole `data/`
+> dir) and restart.
+
 1. **Approval gate / Ask-first mode** — every draft waits for your OK.
 2. **Autopilot** — unlocks after 10 approvals in a row; approves the next draft
    at each posting time; pausable/off any time.

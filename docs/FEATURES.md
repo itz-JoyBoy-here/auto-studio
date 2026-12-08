@@ -994,13 +994,85 @@ stated, and paid/waitlist is the single N/A with its reason.
   autopilot off, 0 posted. No server left running (port 3000 free).
   No data/ or rendered videos committed.
 
+## Defect fixes — live Chrome E2E, 2026-12-08 (7 defects)
+
+A full end-to-end test in the user's Chrome on their Windows machine
+(2026-12-08, 18:19–18:26 IST, latest pulled code) found 7 defects.
+Root causes and fixes, verified before this commit:
+
+1. **Draft action buttons gone after reload — root cause was design,
+   not the reload.** The buttons render only for `waiting` drafts; the
+   tester had approved 1, posted 1 and rejected 1, so zero drafts were
+   waiting and every card went dead — an approved draft could not even
+   be rendered. Fix: Render is now available on `approved` and
+   `posted-now` drafts too (rendering is a production step, not a
+   decision; the server route never restricted it by status), and the
+   terminal text is clear ("Posted now (simulated — no real posting
+   yet)"). Pinned by `test/ui-render.test.js`, which loads the real
+   `public/app.js` in Node with a stubbed DOM + fetch and asserts the
+   buttons (including after a simulated full page reload).
+2. **Dashboard counts inconsistent — stale snapshots + two "posted"
+   definitions.** The scheduler tick saved its pre-approval snapshot
+   unconditionally, clobbering concurrent decisions; insights counted
+   cross-post records as posted while the count line counted drafts.
+   Fix: `src/state-lock.js` serializes all state mutations; the tick
+   saves only when it changed something; `markScheduledCrossPostsPosted`
+   now moves the owning draft `approved` → `posted-now` with a `posted`
+   history event; insights counts posted from `postedDrafts` only;
+   `hasPosted` is true only for a real `posted` event (an approved-only
+   draft no longer reports `posted: true`). `loadState` dedupes draft
+   ids. Pinned by `test/state-consistency.test.js`.
+3. **Streak moved backwards on approval — same stale-tick root cause
+   as (2).** Fixed by the state lock + conditional tick save. Streak
+   now equals consecutive approvals (reject resets to 0), consistent
+   with the approvals counter and the 10-in-a-row autopilot rule.
+   Pinned by `test/state-consistency.test.js`.
+4. **"undefined" page / blank brain / duplicate notes — page-less
+   data.** `learnFromOutcome` created a `brains.pages[""]` brain when a
+   draft had no page. Fix: learning resolves the page (draft → pick →
+   style) and skips unattributable outcomes instead of inventing a
+   blank page; boot repair assigns missing draft pages (pick → style →
+   handle parsed from the draft id) and drops/merges the phantom brain
+   with deduped notes; filters and per-page counts exclude falsy pages.
+   Pinned by `test/page-hygiene.test.js`.
+5. **Picks showed no source; only 6 fixture picks.** Pick cards now
+   show the source (Instagram / YouTube / News / Reddit, all example)
+   next to the page; a boot migration re-runs collectors once when
+   stored picks predate multi-source (all fixture), so the 19
+   multi-source picks appear without waiting for tomorrow 06:00.
+   Pinned by `test/page-hygiene.test.js`.
+6. **Render on Windows — already fixed in code, verified here.** The
+   ffmpeg-missing error is the fixed one (`FFmpeg is not installed on
+   this machine … winget install Gyan.FFmpeg`, never quoting a version
+   "on this VM") — pinned by `test/render.test.js` including a
+   missing-ffmpeg simulation; one draft was rendered live on the dev
+   VM and its frames checked. The OLD message still visible in the
+   user's draft history is a historical record of what happened then
+   and is left as-is. Rendering on the user's Windows machine still
+   needs FFmpeg installed there (`winget install Gyan.FFmpeg`).
+7. **AI status label — no contradictory label existed in the code.**
+   The UI showed no provider status at all (only `Muse: <insights>`).
+   Fix: the Dashboard now shows an honest AI status line from
+   `GET /api/ai/status` — `Muse AI: in-app — no API key set; live only
+   with MODEL_API_KEY` when no key is set, `Muse AI: live (Meta Model
+   API, model …)` only when a key is configured. Pinned by
+   `test/ui-render.test.js`.
+
+**The user's local state is mutated from the live test** (1 approved,
+1 posted, 1 rejected, a test connection disconnected, one YouTube
+visibility changed to private). A clean re-test needs a fresh state:
+delete `data/state.json`, `data/brains.json`, `data/connections.json`
+— NOT the whole `data/` dir (`seed-reels.json` is required) — then
+restart.
+
 ## Remaining honest limits (2026-12-08)
 
 - No live Muse API connected (no key); in-app Muse logic only.
 - No real OAuth, real posting, real collectors, real footage, real
   analytics — all simulated/example and labelled.
 - Scheduler is in-process (only runs while the server runs); render is
-  slow (~2x realtime) and uses the demo gradient background.
+  slow (~2x realtime on this VM, ~2.5 min wall-clock for a 41s clip)
+  and uses the demo gradient background.
 - Docker files are untested by a real build/run (no Docker on this VM).
 - The live Chrome check on the user's own machine is the parent
   agent's job — this verification used curl + the served UI on the dev

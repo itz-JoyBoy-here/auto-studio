@@ -188,15 +188,31 @@ export function createCrossPostsForDraft(state, draft, { scheduledFor = null, co
 // At a posting time, mark the records scheduled for that slot as
 // (simulated-)posted. Called by the scheduler tick for each due slot.
 // Returns the records it marked.
+//
+// The owning draft goes live with its slot: a draft still "approved"
+// becomes "posted-now" with a lifecycle "posted" event, so the
+// dashboard count, the Muse insights note and
+// GET /api/drafts/:id/history all agree the draft is posted. Only
+// drafts currently "approved" — a draft the user rejected (or
+// already posted) after scheduling is left alone.
 export function markScheduledCrossPostsPosted(state, postingTime) {
   const posted = ensurePosted(state);
   const now = new Date().toISOString();
   const marked = [];
+  const draftIds = new Set();
   for (const record of posted) {
     if (record.status === "scheduled" && record.scheduledFor === postingTime) {
       record.status = "simulated-posted";
       record.postedAt = now;
       marked.push(record);
+      draftIds.add(record.draftId);
+    }
+  }
+  for (const draftId of draftIds) {
+    const draft = (state.drafts ?? []).find((d) => d.id === draftId);
+    if (draft && draft.status === "approved") {
+      draft.status = "posted-now";
+      addHistory(draft, "posted", `Posted at ${postingTime} (simulated — no real posting yet).`);
     }
   }
   return marked;

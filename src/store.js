@@ -27,10 +27,27 @@ export function defaultState() {
   };
 }
 
+// Defensive dedupe: two overlapping make runs (first-boot make +
+// scheduler tick + manual run) used to each load the same snapshot
+// and append the same drafts, so a state file can hold two drafts
+// with one id. loadState keeps the first occurrence and drops the
+// rest — the next save persists the cleaned list. Pure, so tests can
+// drive it directly without touching the state file.
+export function dedupeDrafts(state) {
+  if (!Array.isArray(state.drafts)) return state;
+  const seen = new Set();
+  state.drafts = state.drafts.filter((d) => {
+    if (seen.has(d.id)) return false;
+    seen.add(d.id);
+    return true;
+  });
+  return state;
+}
+
 export function loadState() {
   if (!existsSync(stateFile)) return defaultState();
   try {
-    return { ...defaultState(), ...JSON.parse(readFileSync(stateFile, "utf8")) };
+    return dedupeDrafts({ ...defaultState(), ...JSON.parse(readFileSync(stateFile, "utf8")) });
   } catch {
     return defaultState();
   }

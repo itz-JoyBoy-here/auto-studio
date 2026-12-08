@@ -40,10 +40,19 @@ export async function runDailyPick(state, cfg, brains = loadBrains()) {
 
   const now = new Date().toISOString();
   // Don't re-draft a pick we already drafted — same source, same day run.
+  // Guarded two ways: by pickId (the normal case) AND by draft id
+  // (defensive — a pick set that listed the same pick twice, or two
+  // overlapping runs merged into one state, must never yield two
+  // drafts with one id). Both sets are updated as this run creates
+  // drafts, so a duplicate inside one run is skipped too.
   const draftedIds = new Set(state.drafts.map((d) => d.pickId));
+  const draftIds = new Set(state.drafts.map((d) => d.id));
   const newDrafts = [];
   for (const pick of results.filter((r) => r.status === "picked")) {
     if (draftedIds.has(pick.id)) continue;
+    if (draftIds.has(`draft-${pick.id}`)) continue;
+    draftedIds.add(pick.id);
+    draftIds.add(`draft-${pick.id}`);
     // Script in the page's style (brain) + the shared guidelines, and
     // a word-timed caption plan for the script. src/render.js can burn
     // that plan into a real MP4 — onto a generated demo background,

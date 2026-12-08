@@ -245,7 +245,14 @@ export function dashboardInsights(dashboard) {
   const byStatus = dashboard?.draftsByStatus ?? {};
   const waiting = byStatus.waiting ?? 0;
   const approved = byStatus.approved ?? 0;
-  const posted = (byStatus["posted-now"] ?? 0) + (dashboard?.postedCrossPosts ?? 0);
+  // Posted means drafts with status "posted-now" — ONE definition,
+  // the same count the dashboard count line shows (postedDrafts).
+  // Cross-post records are NOT added here: a scheduled slot going
+  // live used to make insights say "2 posted" while postedDrafts was
+  // 0. Cross-post totals stay visible separately in the dashboard
+  // payload (postedCrossPosts) and the UI. Callers that pass only
+  // draftsByStatus (no postedDrafts field) fall back to it.
+  const posted = dashboard?.postedDrafts ?? byStatus["posted-now"] ?? 0;
   const streak = dashboard?.approvalStreak ?? 0;
   const unlock = dashboard?.autopilotUnlockStreak ?? 10;
   const perReel = dashboard?.perReelViews ?? [];

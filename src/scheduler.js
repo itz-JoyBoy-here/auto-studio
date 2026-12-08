@@ -163,6 +163,32 @@ export async function runSchedulerTick(state, config, now = new Date(), hooks = 
   return summary;
 }
 
+// Legacy picks predate the multi-source collectors: every stored
+// pick is either sourceless or "fixture" (the only source the old
+// single-collector runs had). Those picks are stale — the user's
+// machine showed only the original 6 fixture picks while the
+// collectors now merge 19 across four sources. A stored pick with
+// any other source proves the multi run already happened.
+export function picksNeedRefresh(state, config) {
+  if (config?.collector !== "multi") return false;
+  const picks = state?.picks ?? [];
+  if (!picks.length) return false;
+  return !picks.some((p) => p.source && p.source !== "fixture");
+}
+
+// Boot-time migration for legacy picks: when the stored picks
+// predate multi-source, run the make flow once so the new sources
+// appear without waiting for tomorrow 06:00 or a manual run.
+// Never re-runs once a multi-source pick exists, and never runs
+// for an empty state (maybeFirstBootMake owns that case) or a
+// non-multi collector. makeFn is injectable for tests; the server
+// passes the real runMake.
+export async function maybeRefreshLegacyPicks(state, config, makeFn = runMake) {
+  if (!picksNeedRefresh(state, config)) return { ran: false, newDrafts: 0 };
+  const result = await makeFn(state, config);
+  return { ran: true, newDrafts: result?.newDrafts?.length ?? 0 };
+}
+
 // First boot: with no picks and no drafts at all, run the make flow
 // once so the UI is useful immediately. With any existing state, do
 // nothing — the daily tick handles later runs. makeFn is injectable

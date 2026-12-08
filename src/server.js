@@ -7,11 +7,12 @@ import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 import { loadState, saveState } from "./store.js";
+import { withStateLock } from "./state-lock.js";
 import { loadBrains, saveBrains, applyOutcomeToBrains } from "./brain.js";
 import { runDailyPick } from "./picks.js";
 import { runMake } from "./make-flow.js";
-import { repairStaleDrafts, regenerateDraft } from "./draft-repair.js";
-import { runSchedulerTick, maybeFirstBootMake } from "./scheduler.js";
+import { repairStaleDrafts, regenerateDraft, repairPageHygiene } from "./draft-repair.js";
+import { runSchedulerTick, maybeFirstBootMake, maybeRefreshLegacyPicks } from "./scheduler.js";
 import { renderDraft } from "./render.js";
 import {
   recordDecision,
@@ -88,8 +89,23 @@ function learnFromDecisions(state) {
 // never two renders of the same draft at once.
 const rendering = new Set();
 
-const server = createServer(async (req, res) => {
+const server = createServer((req, res) => {
   const url = new URL(req.url, `http://localhost:${config.port}`);
+  // Every POST/PATCH here writes state, brains or connections, so each
+  // one runs its load→mutate→save through the state lock (see
+  // src/state-lock.js): without it, a scheduler tick overlapping an
+  // approve POST worked from the same stale snapshot and the tick's
+  // unconditional save overwrote the streak increment. GET routes stay
+  // unlocked — read-only, they load a fresh snapshot and never save.
+  if (req.method === "POST" || req.method === "PATCH") {
+    return withStateLock(() => handleRequest(req, res, url));
+  }
+  return handleRequest(req, res, url);
+});
+
+// The request handler. Runs inside the state lock for mutating
+// requests (see above) and unlocked for GETs.
+async function handleRequest(req, res, url) {
   const state = loadState();
 
   // --- API ---
@@ -148,7 +164,7 @@ const server = createServer(async (req, res) => {
   if (regenMatch && req.method === "POST") {
     const draft = state.drafts.find((d) => d.id === decodeURIComponent(regenMatch[1]));
     if (!draft) return send(res, 404, { error: "Draft not found" });
-    const result = regenerateDraft(draft, loadBrains());
+    const result = regenerateDraft(draft, loadBrains(), new Map(state.picks.map((p) => [p.id, p])));
     saveState(state);
     console.log(
       `regenerated draft ${draft.id}: script + ${result.captionLines} caption lines` +
@@ -220,32 +236,39 @@ const server = createServer(async (req, res) => {
     draft.renderStatus = "rendering";
     delete draft.renderError;
     saveState(state);
+    // Render completion also writes state, so it goes through the
+    // same lock as the routes — a render finishing mid-approve must
+    // not save a stale snapshot over the approval.
     renderDraft(draft)
-      .then((result) => {
-        const s = loadState();
-        const d = s.drafts.find((x) => x.id === draftId);
-        if (d) {
-          d.renderStatus = "done";
-          d.renderMp4 = result.mp4;
-          d.renderSrt = result.srt;
-          d.renderedAt = new Date().toISOString();
-          delete d.renderError;
-          addHistory(d, "rendered", `Rendered to ${result.mp4} (1080x1920, demo background).`);
-          saveState(s);
-        }
-        console.log(`render done: ${draftId} → ${result.mp4}`);
-      })
-      .catch((err) => {
-        const s = loadState();
-        const d = s.drafts.find((x) => x.id === draftId);
-        if (d) {
-          d.renderStatus = "failed";
-          d.renderError = err.message;
-          addHistory(d, "failed", `Render failed: ${err.message}`);
-          saveState(s);
-        }
-        console.error(`render failed: ${draftId}: ${err.message}`);
-      })
+      .then((result) =>
+        withStateLock(() => {
+          const s = loadState();
+          const d = s.drafts.find((x) => x.id === draftId);
+          if (d) {
+            d.renderStatus = "done";
+            d.renderMp4 = result.mp4;
+            d.renderSrt = result.srt;
+            d.renderedAt = new Date().toISOString();
+            delete d.renderError;
+            addHistory(d, "rendered", `Rendered to ${result.mp4} (1080x1920, demo background).`);
+            saveState(s);
+          }
+          console.log(`render done: ${draftId} → ${result.mp4}`);
+        }),
+      )
+      .catch((err) =>
+        withStateLock(() => {
+          const s = loadState();
+          const d = s.drafts.find((x) => x.id === draftId);
+          if (d) {
+            d.renderStatus = "failed";
+            d.renderError = err.message;
+            addHistory(d, "failed", `Render failed: ${err.message}`);
+            saveState(s);
+          }
+          console.error(`render failed: ${draftId}: ${err.message}`);
+        }),
+      )
       .finally(() => rendering.delete(draftId));
     return send(res, 202, {
       status: "rendering",
@@ -386,59 +409,97 @@ const server = createServer(async (req, res) => {
   const path = join(publicDir, file);
   if (!existsSync(path) || !path.startsWith(publicDir)) return send(res, 404, "Not found", "text/plain");
   return send(res, 200, readFileSync(path), mime[extname(path)] || "text/plain");
-});
+}
 
 server.listen(config.port, async () => {
   console.log(`picks-studio running at http://localhost:${config.port}`);
   // First boot with no state at all: run the make flow once so the UI
   // has drafts immediately. Existing state is left alone — the daily
-  // tick below handles later runs.
-  const bootState = loadState();
-  const boot = await maybeFirstBootMake(bootState, config);
-  // Startup migration: drafts from an older make run have no script
-  // or caption plan and fail the Muse quality review forever — no
-  // approve, no render, no way forward. Rebuild them from their own
-  // pick data instead of leaving them permanently unpostable. The
-  // make flow does the same repair on every run; this covers the
-  // case where no make is due (e.g. the daily pick already ran).
-  // Idempotent: good drafts are untouched.
-  const repaired = repairStaleDrafts(bootState, loadBrains());
-  if (boot.ran || repaired.length) {
-    saveState(bootState);
-    if (boot.ran) console.log(`First boot — ran Muse make: ${boot.newDrafts} new drafts`);
-    if (repaired.length) {
-      console.log(
-        `Startup repair — regenerated script + caption plan for ${repaired.length} stale draft(s): ` +
-          repaired.map((r) => `${r.id} (${r.captionLines} caption lines)`).join(", "),
-      );
+  // tick below handles later runs. Through the state lock, like every
+  // other mutation: the server is already listening while this runs,
+  // so a manual run arriving mid-boot must not load the same pre-boot
+  // snapshot and append the same drafts twice or overwrite the
+  // boot's work.
+  await withStateLock(async () => {
+    const bootState = loadState();
+    const bootBrains = loadBrains();
+    const boot = await maybeFirstBootMake(bootState, config);
+    // Page hygiene first: drafts/brains from older runs can carry a
+    // blank page (or a phantom "" brain). Re-attribute them before
+    // anything else reads the state, so the stale-draft repair and the
+    // pick refresh below both see real pages. Idempotent.
+    const hygiene = repairPageHygiene(bootState, bootBrains);
+    if (hygiene.brainsChanged) saveBrains(bootBrains);
+    // Legacy picks predate the multi-source collectors: a state whose
+    // picks are all fixture/sourceless never refreshes on its own
+    // (the daily pick only runs once a day). Re-run the make flow
+    // once on boot so the new sources appear now. Idempotent: once a
+    // multi-source pick exists, this never runs again.
+    const refresh = await maybeRefreshLegacyPicks(bootState, config);
+    // Startup migration: drafts from an older make run have no script
+    // or caption plan and fail the Muse quality review forever — no
+    // approve, no render, no way forward. Rebuild them from their own
+    // pick data instead of leaving them permanently unpostable. The
+    // make flow does the same repair on every run; this covers the
+    // case where no make is due (e.g. the daily pick already ran).
+    // Idempotent: good drafts are untouched.
+    const repaired = repairStaleDrafts(bootState, bootBrains);
+    if (boot.ran || hygiene.draftsRepaired.length || hygiene.phantomRemoved || refresh.ran || repaired.length) {
+      saveState(bootState);
+      if (boot.ran) console.log(`First boot — ran Muse make: ${boot.newDrafts} new drafts`);
+      if (hygiene.draftsRepaired.length) {
+        console.log(
+          `Page repair — assigned a page to ${hygiene.draftsRepaired.length} page-less draft(s): ` +
+            hygiene.draftsRepaired.map((r) => `${r.id} → ${r.page}`).join(", "),
+        );
+      }
+      if (hygiene.phantomRemoved) {
+        console.log(
+          `Page repair — removed the phantom blank-page brain ` +
+            `(${hygiene.notesMoved} note(s) moved to their real page, ${hygiene.notesDropped} dropped as duplicates/unattributable)`,
+        );
+      }
+      if (refresh.ran) console.log(`Pick refresh — stored picks predate multi-source, re-ran collectors: ${refresh.newDrafts} new drafts`);
+      if (repaired.length) {
+        console.log(
+          `Startup repair — regenerated script + caption plan for ${repaired.length} stale draft(s): ` +
+            repaired.map((r) => `${r.id} (${r.captionLines} caption lines)`).join(", "),
+        );
+      }
     }
-  }
+  });
   // In-process scheduler: one tick every schedulerIntervalMs (60s),
   // plus one tick shortly after startup so today's pick / posting
   // slots are not missed until the first interval fires. The tick
   // calls the shared runMake for the daily pick and the existing
   // approveNextAtPostingTime at posting times — no logic copied here.
-  const tick = async () => {
-    try {
-      const tickState = loadState();
-      const summary = await runSchedulerTick(tickState, config, new Date(), {
-        make: runMake,
-        approveNext: approveNextAtPostingTime,
-      });
-      saveState(tickState);
-      // Scheduler approvals are decisions too: learn them at once
-      // rather than waiting for the next make run.
-      learnFromDecisions(tickState);
-      if (summary.picked || summary.dueSlots.length > 0) {
-        console.log(
-          `scheduler tick: picked=${summary.picked} newDrafts=${summary.newDrafts} ` +
-            `slots=${summary.dueSlots.join(",") || "none"} approvals=${JSON.stringify(summary.approvals)}`,
-        );
+  // Through the state lock (see above), and saving ONLY when the tick
+  // actually changed something: an unchanged tick used to save its
+  // stale snapshot unconditionally, overwriting a concurrent approve
+  // POST's streak increment.
+  const tick = () =>
+    withStateLock(async () => {
+      try {
+        const tickState = loadState();
+        const before = JSON.stringify(tickState);
+        const summary = await runSchedulerTick(tickState, config, new Date(), {
+          make: runMake,
+          approveNext: approveNextAtPostingTime,
+        });
+        if (JSON.stringify(tickState) !== before) saveState(tickState);
+        // Scheduler approvals are decisions too: learn them at once
+        // rather than waiting for the next make run.
+        learnFromDecisions(tickState);
+        if (summary.picked || summary.dueSlots.length > 0) {
+          console.log(
+            `scheduler tick: picked=${summary.picked} newDrafts=${summary.newDrafts} ` +
+              `slots=${summary.dueSlots.join(",") || "none"} approvals=${JSON.stringify(summary.approvals)}`,
+          );
+        }
+      } catch (err) {
+        console.error(`scheduler tick failed: ${err.message}`);
       }
-    } catch (err) {
-      console.error(`scheduler tick failed: ${err.message}`);
-    }
-  };
+    });
   setTimeout(tick, 1000);
   setInterval(tick, config.schedulerIntervalMs);
 });

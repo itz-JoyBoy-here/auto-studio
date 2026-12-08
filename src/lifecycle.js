@@ -40,9 +40,14 @@ export function addHistory(draft, event, detail) {
 }
 
 // Has this draft already been posted (by any path)? The audit source
-// for the double-post guard.
+// for the double-post guard. ONLY a "posted" event counts: a
+// "cross-posted" event is also written when cross-post records are
+// merely SCHEDULED at approve time, so counting it made an
+// approved-not-posted draft report posted: true. The status check in
+// the API route (draft.status !== "waiting") is the second half of
+// the guard, so narrowing this cannot let a double-post through.
 export function hasPosted(draft) {
-  return ensureHistory(draft).some((e) => e.event === "posted" || e.event === "cross-posted");
+  return ensureHistory(draft).some((e) => e.event === "posted");
 }
 
 export function historyFor(draft) {

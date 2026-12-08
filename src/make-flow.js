@@ -16,16 +16,32 @@ import { runDailyPick } from "./picks.js";
 import { approveNextAtPostingTime, nextPostingTime } from "./autopilot.js";
 import { loadConnections } from "./connections.js";
 import { createCrossPostsForDraft } from "./crosspost.js";
-import { repairStaleDrafts } from "./draft-repair.js";
+import { repairStaleDrafts, repairPageHygiene } from "./draft-repair.js";
 
 export async function runMake(state, config, brains = loadBrains()) {
-  // Repair first: drafts from older make runs have no script or
+  // Page hygiene first: drafts/brains from older runs can carry a
+  // blank page (or a phantom "" brain). Re-attribute them before
+  // anything else reads the state, so the stale-draft repair and the
+  // learning below both see real pages. Idempotent.
+  const pageHygiene = repairPageHygiene(state, brains);
+  // Repair next: drafts from older make runs have no script or
   // caption plan and fail the quality review forever. Rebuild them
   // from their own pick data so they are postable again — before the
   // daily pick adds fresh drafts. Idempotent: good drafts are left
   // alone, so running make twice never rewrites anything.
   const repaired = repairStaleDrafts(state, brains);
   const { picks, newDrafts } = await runDailyPick(state, config, brains);
+  // Second hygiene pass: the refreshed picks now carry sources, so
+  // legacy drafts can have their source backfilled from their pick
+  // (the first pass ran before the refresh, when the picks were
+  // still sourceless). Merged into the one reported summary.
+  const postPickHygiene = repairPageHygiene(state, brains);
+  pageHygiene.draftsRepaired.push(...postPickHygiene.draftsRepaired);
+  pageHygiene.sourcesRepaired.push(...postPickHygiene.sourcesRepaired);
+  pageHygiene.phantomRemoved ||= postPickHygiene.phantomRemoved;
+  pageHygiene.notesMoved += postPickHygiene.notesMoved;
+  pageHygiene.notesDropped += postPickHygiene.notesDropped;
+  pageHygiene.brainsChanged ||= postPickHygiene.brainsChanged;
 
   // Learning brains: decisions made since the last run (approved /
   // posted / rejected, by hand or by autopilot) are recorded back
@@ -36,7 +52,7 @@ export async function runMake(state, config, brains = loadBrains()) {
   // brains are saved here because the CLI and the scheduler both
   // call runMake without saving brains themselves.
   const learnedOutcomes = applyOutcomeToBrains(state, brains);
-  if (learnedOutcomes.learned.length > 0) saveBrains(brains);
+  if (learnedOutcomes.learned.length > 0 || pageHygiene.brainsChanged) saveBrains(brains);
 
   let autopilotNote;
   if (state.autopilot) {
@@ -60,6 +76,7 @@ export async function runMake(state, config, brains = loadBrains()) {
     newDrafts,
     picked,
     repaired,
+    pageHygiene,
     learned: learnedOutcomes,
     autopilotNote,
     nextPost: nextPostingTime(new Date(), config.postingTimes),

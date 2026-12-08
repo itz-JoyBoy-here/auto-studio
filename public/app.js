@@ -72,6 +72,22 @@ function esc(s) {
   return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
+// Human-readable source labels for pick/draft cards. Every
+// collector stamps `source` on its picks (src/picks.js) and the API
+// returns it, so a card can always say where the idea came from.
+// Unknown sources are title-cased from the slug instead of shown raw.
+const SOURCE_LABELS = {
+  fixture: "Instagram (example)",
+  "youtube-example": "YouTube (example)",
+  "news-example": "News (example)",
+  "reddit-example": "Reddit (example)",
+};
+function sourceLabel(source) {
+  if (!source) return "";
+  if (SOURCE_LABELS[source]) return SOURCE_LABELS[source];
+  return String(source).replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 // --- Per-view loaders (each keeps its old rendering + handlers) ---
 
 async function loadStatus() {
@@ -96,12 +112,28 @@ async function loadStatus() {
   return status;
 }
 
+// Honest AI status label, from GET /api/ai/status. The label always
+// matches the payload's mode: "in-app" when no MODEL_API_KEY is set
+// (the live path is never attempted then), "live" only when a key is
+// configured. Never show "live" without a configured key.
+function aiStatusLabel(ai) {
+  if (!ai || typeof ai !== "object") return "Muse AI: unknown — could not read the AI provider status.";
+  if (ai.mode === "live") {
+    return `Muse AI: live (Meta Model API${ai.model ? `, model ${ai.model}` : ""})`;
+  }
+  if (ai.mode === "in-app") {
+    return "Muse AI: in-app — no API key set; live only with MODEL_API_KEY";
+  }
+  return `Muse AI: ${ai.mode ?? "unknown"} — see /api/ai/status for details.`;
+}
+
 async function loadDashboard() {
   // Dashboard: real counts from state + the Muse insights note.
   // Per-reel views are example / fixture views, never real analytics.
-  const d = await api("/api/dashboard");
+  const [d, ai] = await Promise.all([api("/api/dashboard"), api("/api/ai/status")]);
   $("dashboard").innerHTML = `
     <p><strong>${d.picksToday}</strong> pick${d.picksToday === 1 ? "" : "s"} today (${d.picksSkipped} skipped) ·
+    <strong>${d.draftsTotal ?? 0}</strong> drafts ·
     <strong>${d.draftsByStatus.waiting ?? 0}</strong> waiting ·
     <strong>${d.draftsByStatus.approved ?? 0}</strong> approved/scheduled ·
     <strong>${d.postedDrafts ?? 0}</strong> posted-now ·
@@ -110,10 +142,11 @@ async function loadDashboard() {
     streak <strong>${d.approvalStreak}/${d.autopilotUnlockStreak}</strong> ·
     autopilot <strong>${d.autopilot ? "on" : "off"}</strong></p>
     <p class="muted">Muse: ${esc(d.insights ?? "")}</p>
+    <p class="muted small">${esc(aiStatusLabel(ai))}</p>
     <h3>Per page</h3>
     <ul>${Object.values(d.perPage ?? {}).map((pg) => `<li><strong>${esc(pg.page)}</strong> — ${pg.picked} picked of ${pg.picks} ideas · ${pg.drafts} draft${pg.drafts === 1 ? "" : "s"} (${pg.waiting} waiting, ${pg.approved} approved, ${pg.posted} posted, ${pg.rejected} rejected)</li>`).join("") || `<li class="muted">No picks yet.</li>`}</ul>
     <h3>Per-reel views <span class="muted">— example / fixture views, not real analytics</span></h3>
-    <ul>${(d.perReelViews ?? []).map((r) => `<li>${esc(r.title)} — ${esc(r.page)}: ${r.views ?? "—"} example views, ${r.score}x (${r.status})</li>`).join("")}</ul>`;
+    <ul>${(d.perReelViews ?? []).map((r) => `<li>${esc(r.title)} — ${esc(r.page ?? "")}: ${r.views ?? "—"} example views, ${r.score}x (${r.status})</li>`).join("")}</ul>`;
 }
 
 async function loadConnections() {
@@ -227,7 +260,9 @@ async function loadPosted() {
 async function loadPicks() {
   const picksRes = await api("/api/picks");
   const allPicks = picksRes.picks ?? [];
-  const pages = [...new Set(allPicks.map((p) => p.page))].sort();
+  // Filter options never show a blank/undefined page — a pick with
+  // no page is bad data for the hygiene repair, not a filter choice.
+  const pages = [...new Set(allPicks.map((p) => p.page))].filter(Boolean).sort();
   const filter = $("picks-page-filter");
   filter.innerHTML =
     `<option value="all">All pages</option>` +
@@ -240,7 +275,7 @@ async function loadPicks() {
         <div class="score">${p.score}x</div>
         <div>
           <h3>${esc(p.title)}</h3>
-          <p>${esc(p.format)}, ${p.durationS} seconds · ${esc(p.page)}</p>
+          <p>${esc(p.format)}, ${p.durationS} seconds · ${esc(p.page)}${p.source ? ` · Source: ${esc(sourceLabel(p.source))}` : ""}</p>
           <p class="muted">${esc(p.why)}</p>
         </div>
         <span class="verdict ${p.status}">${p.status === "picked" ? "Picked" : "Skipped"}</span>
@@ -251,7 +286,9 @@ async function loadPicks() {
 async function loadDrafts() {
   const [status, draftsRes] = await Promise.all([api("/api/status"), api("/api/drafts")]);
   const allDrafts = draftsRes.drafts ?? [];
-  const pages = [...new Set(allDrafts.map((d) => d.page))].sort();
+  // Filter options never show a blank/undefined page — a draft with
+  // no page is bad data for the hygiene repair, not a filter choice.
+  const pages = [...new Set(allDrafts.map((d) => d.page))].filter(Boolean).sort();
   const filter = $("drafts-page-filter");
   filter.innerHTML =
     `<option value="all">All pages</option>` +
@@ -262,7 +299,7 @@ async function loadDrafts() {
     ? drafts.map((d) => `
       <div class="draft">
         <h3>${esc(d.title)}</h3>
-        <p>${esc(d.shape)}, ${d.durationS} seconds · ${d.score}x${d.page ? ` · ${esc(d.page)}` : ""}</p>
+        <p>${esc(d.shape)}, ${d.durationS} seconds · ${d.score}x${d.page ? ` · ${esc(d.page)}` : ""}${d.source ? ` · Source: ${esc(sourceLabel(d.source))}` : ""}</p>
         <p class="muted">Hook: “${esc(d.hook)}”</p>
         ${d.style ? `<p class="muted small">Style: ${esc(d.style.tone)}</p>` : ""}
         ${d.quality ? `<p class="small">Quality (Muse): <strong>${esc(d.quality.verdict)}</strong> — ${esc(d.quality.verdictLine)}${d.quality.blocked ? " Posting is blocked." : ""}</p>` : ""}
@@ -293,6 +330,9 @@ async function loadDrafts() {
           : `<p class="done">${draftDoneText(d)}</p>
              ${!d.script || !d.captions?.lines?.length
                ? `<div class="actions"><button data-regenerate="${esc(d.id)}">Regenerate script + captions</button></div>`
+               : ""}
+             ${d.status === "approved" || d.status === "posted-now"
+               ? `<div class="actions"><button data-render="${esc(d.id)}">Render captions</button></div>`
                : ""}`}
       </div>`).join("")
     : `<p class="muted">No drafts yet — run today's picks.</p>`;
@@ -342,7 +382,7 @@ async function loadBrains() {
   $("brains").innerHTML = `
     <h3>Designer brain</h3>
     <ul>${(brains.designer?.brandGuidelines ?? []).map((g) => `<li>${esc(g)}</li>`).join("")}</ul>
-    ${Object.values(brains.pages ?? {}).map((p) => `
+    ${Object.values(brains.pages ?? {}).filter((p) => p.handle).map((p) => `
       <h3>${esc(p.handle)}</h3>
       <p class="muted">${esc(p.tone)}</p>
       <p class="small">Formats: ${esc((p.formats ?? []).join(", "))}</p>
@@ -412,7 +452,7 @@ window.addEventListener("hashchange", () => {
 // older "approved" drafts just say Approved.
 function draftDoneText(d) {
   if (d.status === "approved") return `Approved ✓${d.scheduledFor ? ` for ${esc(d.scheduledFor)}` : ""}${d.approvedBy === "autopilot" ? " (autopilot)" : ""}`;
-  if (d.status === "posted-now") return "Ready to post now — no real posting in v1";
+  if (d.status === "posted-now") return "Posted now (simulated — no real posting yet)";
   return "Rejected";
 }
 

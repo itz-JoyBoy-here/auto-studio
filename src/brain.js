@@ -203,15 +203,21 @@ function pushCapped(list, value, cap) {
 //   draft: the draft (needs id, page, hook, title, shape; score/views optional)
 //   outcome: { decision: "approved" | "posted-now" | "rejected",
 //              views?, score?, date? } — date "YYYY-MM-DD", defaults to today.
+//   resolvedPage: page resolved by the caller when the draft itself
+//     has none — the pick's page, then draft.style.page (see
+//     applyOutcomeToBrains). A draft with no page anywhere is NOT
+//     learned: attributing its outcome to a blank page would create a
+//     phantom brains.pages[""] brain (blank heading, duplicated notes).
+//     The draft is left unmarked, so a later repair can attribute it.
 // Approved / posted-now: the hook joins hooksThatWorked (deduped,
 // capped) and a short note records the hook, score and format.
 // Rejected: the draft's topic (its title) joins rejectedTopics and
 // the note records it as a topic to avoid.
 // Returns { applied, note } — applied is false when the draft was
-// already learned (its id is in brains.learnedDraftIds) or the
-// decision is unknown, so re-running never double-counts. The
-// caller owns saveBrains.
-export function learnFromOutcome(brains, draft, outcome) {
+// already learned (its id is in brains.learnedDraftIds), the
+// decision is unknown, or no page can be resolved, so re-running
+// never double-counts. The caller owns saveBrains.
+export function learnFromOutcome(brains, draft, outcome, resolvedPage) {
   if (!brains || typeof brains !== "object") throw new Error("learnFromOutcome needs brains");
   if (!draft || typeof draft !== "object") throw new Error("learnFromOutcome needs a draft");
   const decision = outcome?.decision;
@@ -223,7 +229,14 @@ export function learnFromOutcome(brains, draft, outcome) {
     return { applied: false, reason: `Draft ${draft.id} already learned` };
   }
 
-  const handle = draft.page || "";
+  // Page resolution: the draft's own page first, then the page the
+  // caller resolved from the draft's pick / style. Never fall back
+  // to "" — a blank page is not a page, and keying brains by it
+  // creates the phantom brain the live test found.
+  const handle = draft.page || resolvedPage || draft.style?.page || "";
+  if (!handle) {
+    return { applied: false, reason: "no page — cannot attribute outcome" };
+  }
   if (!brains.pages) brains.pages = {};
   if (!brains.pages[handle]) {
     // First time this page is learned from: persist the fallback
@@ -273,12 +286,17 @@ export function applyOutcomeToBrains(state, brains) {
     const decisionEvent = (draft.history ?? []).find((h) => Object.hasOwn(DECISION_EVENTS, h.event));
     if (!decisionEvent) continue;
     const pick = picksById.get(draft.pickId);
+    // Page resolution for learning: the draft's page, then its
+    // pick's page, then the page its script style recorded. A draft
+    // with none of those is skipped by learnFromOutcome — never
+    // learned into a phantom "" brain.
+    const resolvedPage = draft.page || pick?.page || draft.style?.page || "";
     const result = learnFromOutcome(brains, draft, {
       decision: DECISION_EVENTS[decisionEvent.event],
       score: draft.score ?? pick?.score,
       views: pick?.views,
       date: typeof decisionEvent.at === "string" ? decisionEvent.at.slice(0, 10) : undefined,
-    });
+    }, resolvedPage);
     if (result.applied) {
       learned.push(draft.id);
       notes.push(result.note);

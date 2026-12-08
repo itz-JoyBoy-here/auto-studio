@@ -35,17 +35,22 @@ export function buildDashboard(state, config) {
 
   // Per-page counts (multi-page support): picks and drafts broken
   // down by page, so the Dashboard can show each page separately.
-  // A page appears here once it has a pick or a draft.
+  // A page appears here once it has a pick or a draft. Picks/drafts
+  // with no page are skipped — a blank page is bad data for the
+  // hygiene repair (src/draft-repair.js) to fix, not a page called
+  // "unknown" to show the user.
   const perPage = {};
   const pageEntry = (page) =>
     (perPage[page] ??= { page, picks: 0, picked: 0, drafts: 0, waiting: 0, approved: 0, posted: 0, rejected: 0 });
   for (const p of picks) {
-    const entry = pageEntry(p.page ?? "unknown");
+    if (!p.page) continue;
+    const entry = pageEntry(p.page);
     entry.picks += 1;
     if (p.status === "picked") entry.picked += 1;
   }
   for (const d of drafts) {
-    const entry = pageEntry(d.page ?? "unknown");
+    if (!d.page) continue;
+    const entry = pageEntry(d.page);
     entry.drafts += 1;
     if (d.status === "waiting") entry.waiting += 1;
     else if (d.status === "approved") entry.approved += 1;

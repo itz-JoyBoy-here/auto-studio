@@ -139,6 +139,7 @@ async function setup() {
     ["GET /api/brains", () => ({ status: 200, body: { designer: { brandGuidelines: [] }, pages: {} } })],
     ["GET /api/connections", () => ({ status: 200, body: { connections: [] } })],
     ["GET /api/posted", () => ({ status: 200, body: { posted: [] } })],
+    ["GET /api/ai/status", () => ({ status: 200, body: { provider: "meta-model-api", configured: false, mode: "in-app", baseUrl: "https://api.meta.ai/v1", model: "muse-spark-1.3", lastChecked: null, lastError: null } })],
     ["POST /api/drafts/draft-stale/approve", () => {
       const quality = qualityReview(stale);
       return { status: 400, body: { error: "Draft fails the Muse quality review — posting is blocked.", quality } };
