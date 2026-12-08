@@ -242,8 +242,8 @@ background is a demo gradient, not footage.
   frames at 2s / 9s / 32s inspected by eye — captions readable,
   bottom-centre. `POST /api/drafts/:id/render` → 200, 28s MP4. Renders
   live in git-ignored `data/renders/`.
-- No "Claude" wording in `src/ public/ README.md docs/ package.json test/`
-  (grep, 2026-12-08).
+- No "Claude" wording anywhere except the labelled Katran evidence
+  quotes in this file (grep, 2026-12-08).
 
 ## Verification summary — unified startup (2026-12-08)
 
@@ -272,6 +272,279 @@ background is a demo gradient, not footage.
   autopilot off. No server left running (port 3000 free). No commit or
   push made.
 
+## The next 5 features (2026-12-08) — Connections, cross-posting + Posted, Dashboard, data deletion, draft lifecycle + Muse AI layer
+
+Evidence re-fetched 2026-12-08 from katran.solodac.com (homepage,
+`/privacy`, `/data-deletion`, `/help/link-facebook-page`). All quotes
+below are verbatim.
+
+### 6. Connections page
+
+**Katran evidence (website-confirmed)** — help page, "Link Instagram
+to a Facebook Page", step 3:
+
+> "Open Connections, press Continue with Facebook, and select the Page
+> and the Instagram account when Facebook asks."
+
+Homepage, "What Katran does on your account":
+
+> "One button removes the connection and deletes your access token."
+
+FAQ: "Press Disconnect on the Connections page, or remove Katran in
+your Facebook settings. Your access token is deleted right away."
+
+**How it works in auto-studio:** `src/connections.js` + `data/connections.json`
+(git-ignored). One connection per platform (instagram, youtube), with
+status connected / paused / disconnected. **SIMULATED — no real OAuth
+exists in this project**, so the stored token is a labelled simulated
+token (`simulated-token-…`, `tokenSimulated: true`), never a real
+credential; the UI and API say so everywhere. Endpoints:
+`GET /api/connections`, `POST /api/connections` (201),
+`POST /api/connections/:id/pause|resume|disconnect`. Pausing a
+connection pauses autopilot and cross-posts for that platform
+(`postablePlatforms()` — a platform with no connection record is
+postable as simulated; a paused/disconnected one is not; autopilot
+refuses outright when every platform is unpostable). Disconnect deletes
+the token immediately (`token: null`, `tokenDeletedAt` set); the record
+is kept, showing the token is gone, so the deletion is auditable.
+
+**Verified:** `npm test` — add / duplicate-platform refusal / pause /
+resume / disconnect + immediate token deletion / persistence tests
+pass; live server check — add instagram + youtube, pause instagram →
+dashboard/cross-posts skip it, disconnect youtube → token null, re-add
+works. `GET /api/connections` labels the list simulated.
+
+**Not built yet:** real OAuth (Facebook/Google sign-in) — there is no
+real account to connect, so no real token can exist.
+
+### 7. Cross-posting + Posted page
+
+**Katran evidence (website-confirmed)** — homepage, "A week on
+autopilot":
+
+> "Each reel goes to Instagram and YouTube Shorts together."
+
+Homepage, "How it works":
+
+> "Katran posts the reel to Instagram and, if your channel is
+> connected, as a YouTube Short. Both show on your Posted page with a
+> link."
+
+**How it works in auto-studio:** `src/crosspost.js` — when a draft is
+posted (post-now via API) or approved for a posting time (manual
+approve, autopilot approve-next, or the scheduler at a posting time),
+one cross-post record per platform is created in `state.posted[]`
+(`src/store.js` `defaultState.posted`), each with its own status,
+scheduled/posted time, and platform-specific copy from the Muse AI
+layer (`platformCopy`). Status flow, honestly labelled: post-now →
+`simulated-posted` with `postedAt` now; approve → `scheduled` with
+`scheduledFor` the posting time, and the scheduler tick marks it
+`simulated-posted` when that slot arrives
+(`markScheduledCrossPostsPosted`); a paused/disconnected platform →
+`skipped` with the reason, so the skip is visible, not silent. All
+records carry `simulated: true` — nothing is really uploaded. `GET
+/api/posted` lists them; the UI has a Posted section showing platform,
+time, status and the per-platform copy. Creation is idempotent (same
+draft + platform creates nothing twice).
+
+**Verified:** `npm test` — post-now creates 2 simulated-posted records,
+approve creates 2 scheduled records, the scheduler marks them posted
+at the slot, a paused platform is skipped while the other posts,
+autopilot approval creates scheduled records, all-connections-paused
+refuses approval; live server check — post-now → 2 records
+(simulated-posted, per-platform copy present), approve → 2 scheduled
+for 13:00.
+
+**Not built yet:** real posting to Instagram/YouTube (nothing in this
+project uploads anywhere); no real Posted-page links (there is nothing
+live to link to).
+
+### 8. Dashboard
+
+**Katran evidence (REEL-INSPIRED — NOT on the website).** Katran's
+site does not describe a dashboard. The creator's Instagram reel
+showed one (per-reel views, production counts). This feature is
+labelled reel-inspired in the code, API and UI — never presented as a
+website fact.
+
+**How it works in auto-studio:** `src/dashboard.js` — `GET
+/api/dashboard` returns real counts from state (picks today, drafts by
+status waiting/approved/posted/rejected, in production = currently
+rendering, scheduled, posted, approval streak, autopilot state) and
+per-reel example views from the fixture seed data, clearly labelled
+`example: true` / "example / fixture views, not real analytics". Plus
+the Muse insights note (`dashboardInsights`, see the Muse AI layer
+below), computed from the same numbers. The UI has a Dashboard section
+with the counts, the Muse note, and the per-reel example views.
+
+**Verified:** `npm test` — dashboard counts from a known state
+(3 picks, 3 skipped, drafts by status, 2 simulated cross-posts live,
+top example views 52,000); live server check — fresh boot dashboard
+shows 3 picks today, 3 waiting, streak 0/10, autopilot off, insights
+naming the 5.2x top pick.
+
+**Not built yet:** real analytics — there are no real views, likes or
+followers to report; the views shown are the fixture's example numbers.
+
+### 9. Data deletion
+
+**Katran evidence (website-confirmed)** — privacy policy, "How to
+delete your data":
+
+> "In Katran: open Connections and press Disconnect. This deletes your
+> access token right away."
+>
+> "On Facebook: go to Settings and privacy, then Settings, then Apps
+> and websites, remove Katran and choose to delete your data. Meta
+> tells us and we delete your Instagram data and token. You get a
+> confirmation code you can check on our data deletion page."
+>
+> "By email: write to [email protected] from your account
+> email and we delete everything within 30 days."
+
+Data-deletion page:
+
+> "In Katran: open Connections and press Disconnect. Your access token
+> is deleted right away."
+>
+> "On Facebook: Settings and privacy, Settings, Apps and websites.
+> Remove Katran and ask for your data to be deleted. You'll get a
+> confirmation code that works on this page."
+>
+> "By email: write to [email protected] and we delete
+> everything within 30 days."
+
+(Katran's email is quoted as evidence only — this project has no
+mailbox; the email route is a documented process, not a working inbox.)
+
+**How it works in auto-studio:** `src/data-deletion.js` +
+`data/deletion-requests.json` (git-ignored).
+`POST /api/data-deletion/request` → a pending request with a
+confirmation code (`KAT-XXXXXX`) and a 30-day expiry (Katran's window);
+`GET /api/data-deletion/check?code=…` → pending / completed / expired /
+not-found; `POST /api/data-deletion/confirm { code }` → deletes the
+stored data (`data/state.json`, `data/brains.json`,
+`data/connections.json`, `data/renders/*`) and marks the request
+completed — the completed request record itself is KEPT as the record
+that the deletion happened. Disconnect (feature 6) also deletes that
+connection's token immediately, as Katran does. The confirm function
+takes an explicit data dir so tests and scratch verification run
+against a copy, never the live data. The UI has a data-deletion card
+(request / check / confirm with a confirmation prompt).
+
+**Verified:** `npm test` — request/check/confirm on scratch temp dirs
+only (wipes state, brains, connections, renders; keeps the completed
+record; refuses unknown and expired codes, wiping nothing); live
+server check — request + check via curl (code pending, 30-day expiry);
+confirm tested ONLY on a scratch copy of `data/` via a node script
+(wiped the copy, kept the record), never on the live data.
+
+**Not built yet:** the email route (no mailbox exists — documented
+process only) and the Facebook-removal webhook (no Meta app exists to
+receive it).
+
+### 10. Draft lifecycle tracking
+
+**Katran evidence (website-confirmed)** — privacy policy, "What we
+collect":
+
+> "Your drafts and what happened to each one (approved, posted, failed)
+> — To show your Drafts and avoid posting twice."
+
+**How it works in auto-studio:** `src/lifecycle.js` — every draft
+carries an append-only `history[]` of `{ event, at, detail }` events:
+created, approved, posted, rejected, failed, rendered,
+autopilot-approved, cross-posted. Wired in at every path that changes a
+draft: creation (`src/picks.js`), decisions (`src/autopilot.js`
+`applyDraftDecision` + autopilot approval), cross-posting
+(`src/crosspost.js`), render success/failure (`src/server.js` render
+callbacks). `GET /api/drafts/:id/history` returns the timeline plus
+whether the draft has posted; the UI shows a per-draft lifecycle
+timeline. Double-posting is prevented twice over: the API route
+rejects any non-waiting draft (400) AND any draft whose history already
+shows a post (400); autopilot only ever picks waiting drafts, and
+cross-post creation is idempotent per draft + platform.
+
+**Verified:** `npm test` — history events for created → posted →
+cross-posted, rejected, autopilot-approved; `hasPosted` as the audit
+source; double-post rejection via the API route (re-approve → 400);
+live server check — a posted draft's history shows created → posted →
+cross-posted with timestamps, and a second post-now → 400.
+
+**Not built yet:** nothing — the lifecycle record is complete for the
+draft paths that exist. A "failed" post event has no live trigger yet
+because there is no real posting to fail.
+
+### Muse AI layer (src/muse-ai.js — the single place AI judgment lives)
+
+Katran's AI runs on its own platform; this project's AI platform is Muse.
+There is no wording naming Katran's AI platform in this project's new code, UI, docs or
+tests except when quoting Katran's site as evidence, labelled as a
+quote (verified by grep). The layer is deterministic and testable:
+**no live API calls, no fake "AI API" claims.** Plainly: this is
+Muse's editorial logic running in-app; a live Muse API connection is
+a future step, not present.
+
+- `platformCopy(draft, platform)` — Muse-adapted copy per platform
+  from the draft's own script/hook and the page brain's style:
+  Instagram gets a caption (hook first, then title, hashtags from the
+  title's own words); YouTube Shorts gets a title (≤100 chars) plus a
+  description. Used by cross-posting (feature 7).
+- `dashboardInsights(dashboard)` — a short Muse note on what's
+  working, computed from the dashboard's real numbers (top score band,
+  waiting/scheduled/posted counts, streak progress toward the
+  autopilot unlock). Used by the dashboard (feature 8).
+- `qualityReview(draft)` — the quality controller. Rules first: hook
+  present and opening the script, script present, captions present, no
+  unverified banned claim words ("million", "billion", "guaranteed",
+  "risk-free"). Plus Muse editorial judgment: hook strength (number /
+  question / direct address = strong) and a one-line verdict — `pass`,
+  `needs-work`, or `fail`. Wired into the draft flow: every draft shows
+  its verdict in `GET /api/drafts` and the UI, and posting a draft
+  that fails is BLOCKED with the reasons shown — post-now AND
+  autopilot approval both respect it, with no `force` override.
+
+**The duration-rule decision.** The 45–60s window is checked, but a
+duration outside it is a `needs-work` WARNING, not a hard block. Why:
+the fixture source clips are 28–41s and nothing in this project can
+lengthen a source clip — a hard block would make every first-boot
+draft unpostable and the app unusable. The hard blocks are the things
+that make a reel wrong, not short: missing hook, missing script,
+missing captions, unverified banned claim. This is stated in
+`src/muse-ai.js`, in this doc, and pinned by tests (a 34s complete
+draft is `needs-work`, never blocked; a 50s one is `pass`).
+
+**Verified:** `npm test` — 28 new tests in `test/muse-ai.test.js`,
+`test/connections.test.js`, `test/crosspost-dashboard.test.js`,
+`test/data-deletion.test.js` (68 pass total, 0 fail); live server
+check — a draft with "million" in its script is blocked from post-now
+(400 + reasons) and skipped by autopilot in favour of the next passing
+draft; fresh-boot drafts show `needs-work` (duration warning) and
+remain postable.
+
+## Verification summary — next 5 features (2026-12-08)
+
+- `npm test`: **68 pass, 0 fail** (40 existing + 28 new).
+- Fresh boot with only `npm start`: first-boot make → 3 drafts.
+- Endpoint checklist on the live server: `/api/dashboard` (3 picks,
+  3 waiting, streak 0/10, insights naming the 5.2x top pick),
+  `/api/connections` (add instagram + youtube, pause, resume,
+  disconnect → token null), `/api/posted` (post-now → 2
+  simulated-posted records with per-platform Muse copy; approve → 2
+  scheduled for 13:00), `/api/drafts/:id/history` (created → posted →
+  cross-posted), quality verdicts in `GET /api/drafts`
+  (needs-work on fresh drafts, fail + 400 on a "million" draft),
+  `/api/data-deletion/request` + `/api/data-deletion/check` (pending,
+  30-day expiry; confirm tested on a scratch copy only), `/` → 200
+  with the new Dashboard / Connections / Posted / Data deletion
+  sections.
+- No wording naming Katran's AI platform in new code/docs (grep; only
+  labelled Katran evidence quotes in `docs/FEATURES.md` mention it).
+  Every simulated item is labelled simulated/example in UI + API + docs.
+- State left clean: fresh `npm run make` — 3 waiting drafts, streak 0,
+  autopilot off. No server left running (port 3000 free). No commit or
+  push made.
+
 ## What can be done for each remaining item
 
 For every A–Z feature still not built: what it needs, and whether it is
@@ -293,36 +566,58 @@ easy / medium / needs-the-user.
   the existing `approveNextAtPostingTime()` at 13:00/19:30 and the shared
   make flow at 06:00. No new dependency. Honest limit: it only runs
   while the server runs.
-- **Dashboard / metrics** — **easy.** Counts straight from existing
-  state: picks per day, approval streak, drafts by status, scores. No new
-  data source needed; a read-only view over `data/state.json`.
-- **Posted page** — **easy.** List drafts whose status is `posted-now` /
-  `approved` with their scheduled times — the data already exists in
-  `data/state.json`; it is a filter + view, no new behaviour.
-- **Quality controller** — **medium, feasible without AI.** Rule-based
-  checks on drafts before posting: hook present and in the first 6
-  seconds, script length vs duration, caption lines ≤5 words, no banned
-  claims, duration within the reel range. Runs in `src/picks.js` /
-  `src/autopilot.js` before a draft becomes postable.
-- **Data deletion / Connections + paid / waitlist** — **N/A until real
-  accounts exist.** There are no connected accounts, tokens or payments
-  to delete, manage or charge for, so there is nothing to build here
-  yet; it becomes real work the moment the first account connects.
+- **Dashboard / metrics** — **done 2026-12-08 (reel-inspired).**
+  Read-only counts from existing state (`src/dashboard.js`,
+  `GET /api/dashboard`): picks per day, approval streak, drafts by
+  status, scores, per-reel example views. Honest limit: the views are
+  the fixture's example numbers, not real analytics.
+- **Posted page** — **done 2026-12-08 (simulated).** Cross-post records
+  live in `state.posted[]` (`src/crosspost.js`, `GET /api/posted`): one
+  per platform per posted/approved draft, with status, scheduled/posted
+  time and per-platform Muse copy. Honest limit: nothing is really
+  uploaded, so there are no real links.
+- **Quality controller** — **done 2026-12-08 (Muse AI layer).**
+  `src/muse-ai.js` `qualityReview()`: hook present and in the first 6
+  seconds, script and captions present, no unverified banned claims
+  (hard blocks); duration outside 45–60s is a warning only, because
+  the fixture clips are 28–41s (see the duration decision above).
+  Blocks posting (manual and autopilot) with the reasons shown; no
+  `force` override.
+- **Data deletion / Connections + paid / waitlist** — **Connections and
+  data deletion done 2026-12-08 (simulated).** Connections
+  (`src/connections.js`, `GET/POST /api/connections`) with pause/resume
+  and disconnect-deletes-token-immediately; data deletion
+  (`src/data-deletion.js`, request/check/confirm with a confirmation
+  code) wipes state, brains, connections and renders. Honest limit: no
+  real OAuth and no mailbox, so tokens are simulated and the email
+  route is a documented process only. Paid tool / waitlist is still
+  N/A — not applicable to this open project.
 
 ## What's left (remaining A–Z features, not in this batch)
 
-- **Cross-posting to Instagram + YouTube together** — no posting integration.
+- **Cross-posting to Instagram + YouTube together** — done 2026-12-08
+  as simulated records (`state.posted[]`); real posting still needs
+  connected accounts.
 - **Real collectors** — only the fixture collector with example data; no real
   niche-page reading.
-- **Real posting** — no posting integration; autopilot approval is now
-  fired by the in-process scheduler, but nothing is uploaded anywhere.
+- **Real posting** — no posting integration; cross-posts are simulated
+  records and autopilot approval is fired by the in-process scheduler,
+  but nothing is uploaded anywhere.
 - **Real video footage** — the render step burns real captions onto a generated
   demo gradient; no real source footage is composited yet.
-- **Dashboard with metrics** — no analytics; only the picks/drafts views.
+- **Dashboard with metrics** — done 2026-12-08 (reel-inspired); counts
+  are real, per-reel views are example / fixture views, not real
+  analytics.
 - **Paid tool / waitlist** — not applicable to this open project.
-- **Data deletion / Connections page / least-access permissions** — no accounts
-  are connected, so no token/permission handling exists.
-- **Posted page** — drafts exist, but there is no posted history (nothing posts).
-- **Quality controller** — reel-only claim; not built.
+- **Data deletion / Connections page / least-access permissions** —
+  Connections and data deletion done 2026-12-08 (simulated tokens,
+  immediate token deletion on disconnect, confirmation-code deletion
+  flow). Least-access permissions are N/A until real accounts exist —
+  there are no real permissions to scope.
+- **Posted page** — done 2026-12-08 as simulated cross-post records;
+  no real links, because nothing is really posted.
+- **Quality controller** — done 2026-12-08 in the Muse AI layer
+  (`src/muse-ai.js` `qualityReview`); duration is a warning, not a
+  block — see the duration decision above.
 - **Exact pick threshold** — Katran never states one; this project uses 3.0x
   (its own design choice from Katran's examples: 3.8x–5.2x picked, 1.1x skipped).

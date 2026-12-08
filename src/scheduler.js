@@ -25,6 +25,8 @@
 //   { lastPickDate: "2026-12-08", handledPosts: { "2026-12-08T13:00": true } }
 import { runMake } from "./make-flow.js";
 import { approveNextAtPostingTime } from "./autopilot.js";
+import { loadConnections } from "./connections.js";
+import { createCrossPostsForDraft, markScheduledCrossPostsPosted } from "./crosspost.js";
 
 // A posting time counts as due only inside this window after the slot:
 // one check interval (so a tick landing just after the slot still
@@ -112,6 +114,10 @@ export function duePostingTimes(state, config, now = new Date()) {
 export async function runSchedulerTick(state, config, now = new Date(), hooks = {}) {
   const make = hooks.make ?? runMake;
   const approveNext = hooks.approveNext ?? approveNextAtPostingTime;
+  // Connections are loaded once per tick (hooks.connections lets tests
+  // inject a list); pausing a connection pauses autopilot and
+  // cross-posts for that platform.
+  const connections = hooks.connections ?? loadConnections();
   const sched = ensureScheduler(state);
   const summary = { picked: false, newDrafts: 0, approvals: [], dueSlots: [] };
 
@@ -131,17 +137,27 @@ export async function runSchedulerTick(state, config, now = new Date(), hooks = 
   for (const { time, slotKey } of duePostingTimes(state, config, now)) {
     sched.handledPosts[slotKey] = true;
     summary.dueSlots.push(time);
+    // First, the drafts scheduled for THIS slot go (simulated-)live:
+    // their cross-post records move from "scheduled" to
+    // "simulated-posted".
+    const markedPosted = markScheduledCrossPostsPosted(state, time);
     if (!state.autopilot) {
-      summary.approvals.push({ time, ok: false, reason: "Autopilot is off." });
+      summary.approvals.push({ time, ok: false, reason: "Autopilot is off.", postedNow: markedPosted.map((r) => r.id) });
       continue;
     }
-    const res = approveNext(state, config.postingTimes, now);
+    const res = approveNext(state, config.postingTimes, now, connections);
+    if (res.ok) {
+      // The newly approved draft gets its cross-post records now,
+      // scheduled for its posting time (skipping paused platforms).
+      createCrossPostsForDraft(state, res.draft, { scheduledFor: res.scheduledFor, connections });
+    }
     summary.approvals.push({
       time,
       ok: res.ok,
       draftId: res.draft?.id,
       scheduledFor: res.scheduledFor,
       reason: res.ok ? undefined : res.reason,
+      postedNow: markedPosted.map((r) => r.id),
     });
   }
   return summary;

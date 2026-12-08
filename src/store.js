@@ -15,6 +15,10 @@ export function defaultState() {
     approvalsInRow: 0,
     autopilot: false,
     lastRunAt: null,
+    // Cross-post records (src/crosspost.js): one per platform per
+    // posted/approved draft — Instagram Reels + YouTube Shorts,
+    // labelled simulated until real accounts exist.
+    posted: [],
     // Scheduler bookkeeping (see src/scheduler.js): lastPickDate is the
     // local date a daily pick last ran; handledPosts maps
     // "YYYY-MM-DDTHH:MM" posting slots to true once a tick has dealt

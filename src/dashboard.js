@@ -1,0 +1,69 @@
+// Dashboard — real counts from state, nothing invented.
+//
+// Katran evidence: the website does NOT describe a dashboard — this
+// feature is REEL-INSPIRED, not a website fact. The creator's
+// Instagram reel showed a dashboard with per-reel views and
+// production counts; this module is our own read-only view over
+// state, labelled as such. Never present it as a Katran website fact,
+// and never present the views as real analytics.
+//
+// Every number comes from state (picks, drafts, posted records,
+// streak, autopilot). Per-reel views come from the fixture seed data
+// (state.picks carry the example views) and are labelled example /
+// fixture views in the API response and the UI — they are NOT real
+// analytics. The Muse insights note comes from src/muse-ai.js
+// dashboardInsights, computed from these same numbers.
+
+import { canUnlockAutopilot } from "./autopilot.js";
+import { dashboardInsights } from "./muse-ai.js";
+
+export function buildDashboard(state, config) {
+  const drafts = state.drafts ?? [];
+  const picks = state.picks ?? [];
+  const posted = state.posted ?? [];
+
+  const draftsByStatus = { waiting: 0, approved: 0, "posted-now": 0, rejected: 0 };
+  for (const d of drafts) {
+    if (d.status in draftsByStatus) draftsByStatus[d.status] += 1;
+    else draftsByStatus[d.status] = (draftsByStatus[d.status] ?? 0) + 1;
+  }
+
+  const inProduction = drafts.filter((d) => d.renderStatus === "rendering").length;
+  const scheduled = drafts.filter((d) => d.status === "approved").length;
+  const postedCrossPosts = posted.filter((r) => r.status === "simulated-posted").length;
+  const scheduledCrossPosts = posted.filter((r) => r.status === "scheduled").length;
+
+  const dashboard = {
+    // Real counts from state.
+    picksToday: picks.filter((p) => p.status === "picked").length,
+    picksSkipped: picks.filter((p) => p.status === "skipped").length,
+    draftsByStatus,
+    draftsTotal: drafts.length,
+    inProduction,
+    scheduled,
+    scheduledCrossPosts,
+    postedDrafts: draftsByStatus["posted-now"],
+    postedCrossPosts,
+    approvalStreak: state.approvalsInRow ?? 0,
+    autopilotUnlockStreak: config.autopilotUnlockStreak,
+    autopilotUnlocked: canUnlockAutopilot(state, config.autopilotUnlockStreak),
+    autopilot: state.autopilot ?? false,
+    lastRunAt: state.lastRunAt ?? null,
+    // Per-reel views from the fixture seed data — EXAMPLE views, not
+    // real analytics. Labelled example in the API response and UI.
+    perReelViews: picks.map((p) => ({
+      pickId: p.id,
+      title: p.title,
+      page: p.page,
+      views: p.views ?? null,
+      score: p.score,
+      status: p.status,
+      example: true,
+    })),
+    example: true,
+    note: "Counts are real (from this project's own state). Per-reel views are example / fixture views, not real analytics.",
+  };
+
+  dashboard.insights = dashboardInsights(dashboard);
+  return dashboard;
+}

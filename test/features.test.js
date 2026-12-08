@@ -115,14 +115,23 @@ test("nextPostingTime picks the next slot today, or tomorrow's first slot", () =
 test("autopilot approves the oldest waiting draft at the posting time", () => {
   const times = ["13:00", "19:30"];
   const now = new Date(2026, 11, 8, 12, 0);
-  const off = { drafts: [{ id: "a", status: "waiting" }], approvalsInRow: 10, autopilot: false };
+  // Drafts here are realistic: hook opens the script, captions
+  // present, no banned claims — so they pass the Muse quality review
+  // (a failing draft would be skipped, see test/crosspost-dashboard).
+  const valid = (id, title) => ({
+    id,
+    status: "waiting",
+    title,
+    hook: "Your salary didn't shrink. Your money did.",
+    script: "Your salary didn't shrink. Your money did. This is about the salary reel.",
+    captions: { lines: [{ start: 0, end: 5, text: "Your salary didn't shrink." }] },
+    durationS: 34,
+  });
+  const off = { drafts: [valid("a", "First")], approvalsInRow: 10, autopilot: false };
   assert.equal(approveNextAtPostingTime(off, times, now).ok, false);
 
   const on = {
-    drafts: [
-      { id: "a", status: "waiting", title: "First" },
-      { id: "b", status: "waiting", title: "Second" },
-    ],
+    drafts: [valid("a", "First"), valid("b", "Second")],
     approvalsInRow: 10,
     autopilot: true,
   };

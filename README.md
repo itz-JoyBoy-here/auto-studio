@@ -44,7 +44,7 @@ Full guide: [`docs/LOCAL_SETUP.md`](docs/LOCAL_SETUP.md).
 
 Katran's first 5 features, adapted honestly to this codebase (no real
 collector/posting yet — but captions really are burned into video now,
-see feature 4):
+see feature 4), plus the next 5:
 
 1. **Approval gate / Ask-first mode** — every draft waits for your OK.
 2. **Autopilot** — unlocks after 10 approvals in a row; approves the next draft
@@ -55,6 +55,26 @@ see feature 4):
    dependencies). Honest limit: the background is a generated demo
    gradient, not real footage — replace it before publishing.
 5. **Muse make** — `npm run make` runs the full daily flow from the terminal.
+6. **Connections** — simulated Instagram / YouTube connections (no real
+   OAuth — tokens are labelled simulated); pause, resume, disconnect
+   (disconnect deletes the token right away).
+7. **Cross-posting + Posted page** — each posted/approved draft gets a
+   simulated cross-post record for Instagram Reels and YouTube Shorts
+   together, with per-platform Muse copy; scheduled records go live at
+   their posting time.
+8. **Dashboard** — real counts from state plus the Muse insights note;
+   per-reel views are example / fixture views, not real analytics
+   (reel-inspired, not a Katran website fact).
+9. **Data deletion** — request a confirmation code, check it, confirm to
+   delete your stored data (state, brains, connections, renders).
+10. **Draft lifecycle tracking** — every draft carries an append-only
+    history (created, approved, posted, rejected, failed, rendered,
+    autopilot-approved, cross-posted) that stops double-posting.
+11. **Muse AI layer** (`src/muse-ai.js`) — the single place AI judgment
+    lives: per-platform copy, dashboard insights, and the quality
+    controller that blocks posting a draft that fails review (missing
+    hook/script/captions, unverified banned claim). Deterministic,
+    in-app logic — no live API calls, no fake "AI API".
 
 Evidence, how each works here, verification, and what's left:
 [`docs/FEATURES.md`](docs/FEATURES.md).
@@ -88,6 +108,12 @@ src/
   captions.js      # word-timed caption plan for a draft script (9:16, .srt-style)
   render.js        # burn a draft's caption plan into a real 1080x1920 MP4 (system ffmpeg; demo gradient background, NOT real footage)
   autopilot.js     # approval streak + autopilot gate — pure logic
+  muse-ai.js       # Muse AI layer: quality review, per-platform copy, dashboard insights (deterministic, in-app — no live API)
+  connections.js   # simulated Connections page: add/pause/resume/disconnect (disconnect deletes the token at once)
+  crosspost.js     # simulated cross-posting to Instagram + YouTube Shorts; Posted records in state.posted[]
+  dashboard.js     # dashboard counts from state + Muse insights (per-reel views are example/fixture, not real analytics)
+  data-deletion.js # deletion request (confirmation code) / check / confirm — wipes state, brains, connections, renders
+  lifecycle.js     # append-only per-draft history (created, approved, posted, …) — the audit source that stops double-posting
   scheduler.js     # in-process scheduler: daily pick at 06:00, autopilot approvals at posting times (runs only while the server runs)
   make.js          # `npm run make`: thin CLI wrapper around the shared flow
   make-flow.js     # the shared daily flow (pick → script → captions → Drafts), used by the CLI, the scheduler and first boot
@@ -114,10 +140,21 @@ Want to add a feature? Examples:
 | `GET` | `/api/picks` | today's picks (picked + skipped, with scores) |
 | `POST` | `/api/picks/run` | run today's pick (fixture data in v1) |
 | `GET` | `/api/brains` | per-page style profiles + shared designer brain |
-| `GET` | `/api/drafts` | drafts waiting for your OK |
-| `POST` | `/api/drafts/:id/approve` | approve a draft for the next posting time |
-| `POST` | `/api/drafts/:id/post-now` | approve a draft to post now |
+| `GET` | `/api/drafts` | drafts waiting for your OK, each with its Muse quality verdict and lifecycle history |
+| `POST` | `/api/drafts/:id/approve` | approve a draft for the next posting time (blocked if it fails the quality review) |
+| `POST` | `/api/drafts/:id/post-now` | approve a draft to post now (blocked if it fails the quality review; creates simulated cross-posts) |
 | `POST` | `/api/drafts/:id/reject` | reject a draft (resets the streak, switches autopilot off) |
+| `GET` | `/api/drafts/:id/history` | the draft's append-only lifecycle history (created, approved, posted, …) |
+| `GET` | `/api/connections` | simulated connections (tokens labelled simulated, never real) |
+| `POST` | `/api/connections` | add a simulated connection `{platform, accountName, pageName?}` — one per platform |
+| `POST` | `/api/connections/:id/pause` | pause a connection (autopilot + cross-posts skip it) |
+| `POST` | `/api/connections/:id/resume` | resume a paused connection |
+| `POST` | `/api/connections/:id/disconnect` | disconnect — deletes the token right away |
+| `GET` | `/api/posted` | simulated cross-post records (Instagram Reels + YouTube Shorts) |
+| `GET` | `/api/dashboard` | real counts from state + Muse insights; per-reel views are example/fixture, not real analytics |
+| `POST` | `/api/data-deletion/request` | request data deletion — returns a confirmation code (30-day expiry) |
+| `GET` | `/api/data-deletion/check?code=…` | check a deletion request's status |
+| `POST` | `/api/data-deletion/confirm` | confirm with `{code}` — deletes stored data (state, brains, connections, renders) |
 | `POST` | `/api/drafts/:id/render` | start a background render of a draft's captions into a real 1080x1920 MP4 — returns 202 `{status:"rendering"}` at once; the draft's `renderStatus` (`rendering`/`done`/`failed`, plus `renderMp4`/`renderSrt`) shows in `GET /api/drafts`. Demo background — replace with real footage |
 | `POST` | `/api/autopilot/toggle` | switch autopilot on/off (locked until 10 in a row) |
 | `POST` | `/api/autopilot/approve-next` | autopilot approves the next waiting draft for the next posting time |
@@ -187,10 +224,11 @@ reel-only evidence on Katran's side, not website-confirmed — see
   anything. Picks are topics + shapes; drafts are made fresh.
 - It does **not** post anything without approval. Autopilot is off by
   default and locked until 10 approvals in a row.
-- It does **not** use real footage. `npm run render` burns a draft's real
-  captions into a real 1080x1920 MP4 — but the picture behind them is a
-  generated demo gradient, labelled as such everywhere. Replace it with
-  real footage before publishing anything rendered here.
+- It does **not** connect real accounts or post anything real.
+  Connections are simulated (no OAuth — tokens are labelled
+  simulated), cross-posts are simulated records in `state.posted[]`,
+  and data deletion is an in-app code flow (the email route is a
+  documented process only — no mailbox exists).
 - v1 ships with **example data only** (labelled as such in the UI). No real
   Instagram/YouTube connection yet — that is a future collector.
 

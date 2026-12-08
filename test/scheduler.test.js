@@ -117,11 +117,22 @@ test("tick runs the daily pick once, then not again the same day", async () => {
 });
 
 test("tick at a posting time approves when autopilot is on, does nothing when off", async () => {
-  const waiting = () => ({ id: "a", status: "waiting", title: "First" });
+  // Realistic waiting drafts: hook opens the script, captions
+  // present, no banned claims — so they pass the Muse quality review
+  // (a failing draft would be skipped by autopilot).
+  const waiting = () => ({
+    id: "a",
+    status: "waiting",
+    title: "First",
+    hook: "Your salary didn't shrink. Your money did.",
+    script: "Your salary didn't shrink. Your money did. This is about the salary reel.",
+    captions: { lines: [{ start: 0, end: 5, text: "Your salary didn't shrink." }] },
+    durationS: 34,
+  });
   const noMake = async () => ({ newDrafts: [] });
 
   const on = freshState({
-    drafts: [waiting(), { id: "b", status: "waiting", title: "Second" }],
+    drafts: [waiting(), { ...waiting(), id: "b", title: "Second" }],
     approvalsInRow: 10,
     autopilot: true,
     lastRunAt: at(6, 30).toISOString(), // pick already ran today
@@ -129,6 +140,7 @@ test("tick at a posting time approves when autopilot is on, does nothing when of
   const resOn = await runSchedulerTick(on, config, at(13, 1), {
     make: noMake,
     approveNext: approveNextAtPostingTime,
+    connections: [],
   });
   assert.deepEqual(resOn.dueSlots, ["13:00"]);
   assert.equal(resOn.approvals[0].ok, true);
@@ -142,6 +154,7 @@ test("tick at a posting time approves when autopilot is on, does nothing when of
   const again = await runSchedulerTick(on, config, at(13, 2), {
     make: noMake,
     approveNext: approveNextAtPostingTime,
+    connections: [],
   });
   assert.deepEqual(again.dueSlots, []);
   assert.equal(on.drafts[1].status, "waiting");
@@ -159,6 +172,7 @@ test("tick at a posting time approves when autopilot is on, does nothing when of
       approveCalls += 1;
       return approveNextAtPostingTime(...args);
     },
+    connections: [],
   });
   assert.deepEqual(resOff.dueSlots, ["13:00"]);
   assert.equal(resOff.approvals[0].ok, false);
@@ -213,9 +227,10 @@ test("runMake produces drafts identical in shape to the server's /api/picks/run 
   assert.equal(apiResult.newDrafts.length, 3);
   const shape = (d) => Object.keys(d).sort();
   assert.deepEqual(shape(makeResult.newDrafts[0]), shape(apiResult.newDrafts[0]));
-  // Identical drafts except createdAt (each run stamps its own time).
-  const { createdAt: _m, ...makeDraft } = makeResult.newDrafts[0];
-  const { createdAt: _a, ...apiDraft } = apiResult.newDrafts[0];
+  // Identical drafts except createdAt and the lifecycle history (each
+  // run stamps its own timestamps — createdAt and history[].at).
+  const { createdAt: _m, history: _hm, ...makeDraft } = makeResult.newDrafts[0];
+  const { createdAt: _a, history: _ha, ...apiDraft } = apiResult.newDrafts[0];
   assert.deepEqual(makeDraft, apiDraft);
 
   // A second runMake does not re-draft the same picks.

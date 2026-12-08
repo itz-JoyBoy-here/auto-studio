@@ -20,6 +20,19 @@ import {
   approveNextAtPostingTime,
   nextPostingTime,
 } from "./autopilot.js";
+import { qualityReview } from "./muse-ai.js";
+import { hasPosted, historyFor, addHistory } from "./lifecycle.js";
+import {
+  loadConnections,
+  saveConnections,
+  addConnection,
+  pauseConnection,
+  resumeConnection,
+  disconnectConnection,
+} from "./connections.js";
+import { createCrossPostsForDraft } from "./crosspost.js";
+import { buildDashboard } from "./dashboard.js";
+import { requestDeletion, checkDeletion, confirmDeletion } from "./data-deletion.js";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(root, "..", "public");
@@ -29,6 +42,28 @@ function send(res, status, body, type = "application/json") {
   res.writeHead(status, { "content-type": type });
   if (Buffer.isBuffer(body)) return res.end(body);
   res.end(typeof body === "string" ? body : JSON.stringify(body));
+}
+
+// Small JSON body reader for the POST routes that take a body
+// (connections, data-deletion confirm). Returns the parsed object,
+// {} for an empty body, or null for invalid JSON.
+function readJsonBody(req) {
+  return new Promise((resolve) => {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+      if (raw.length > 1_000_000) req.destroy();
+    });
+    req.on("end", () => {
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        resolve(null);
+      }
+    });
+    req.on("error", () => resolve(null));
+  });
 }
 
 // Draft ids with a render currently running in the background —
@@ -63,22 +98,61 @@ const server = createServer(async (req, res) => {
     return send(res, 200, result);
   }
   if (url.pathname === "/api/drafts" && req.method === "GET") {
-    return send(res, 200, { drafts: state.drafts });
+    // Each draft carries its Muse quality verdict (computed live, so
+    // it never goes stale) alongside its lifecycle history.
+    return send(res, 200, {
+      drafts: state.drafts.map((d) => ({ ...d, quality: qualityReview(d) })),
+    });
+  }
+  // Lifecycle history for one draft — the audit trail (created,
+  // approved, posted, rejected, failed, rendered, autopilot-approved,
+  // cross-posted) that stops double-posting.
+  const historyMatch = url.pathname.match(/^\/api\/drafts\/(.+)\/history$/);
+  if (historyMatch && req.method === "GET") {
+    const draft = state.drafts.find((d) => d.id === decodeURIComponent(historyMatch[1]));
+    if (!draft) return send(res, 404, { error: "Draft not found" });
+    return send(res, 200, { draftId: draft.id, history: historyFor(draft), posted: hasPosted(draft) });
   }
   // Three distinct outcomes (Katran: post it now, approve it for your
   // posting time, or reject it). Existing approve/reject routes keep
   // working exactly as before; post-now is the new one. Approve and
   // post-now both count as approvals for the streak.
+  //
+  // Quality gate: approve and post-now are BLOCKED when the draft
+  // fails the Muse quality review (400 + the reasons) — no `force`
+  // override; reject is always allowed. Double-post guard: a draft
+  // whose status is not "waiting", or whose lifecycle history already
+  // shows a post, is rejected (400).
   const draftMatch = url.pathname.match(/^\/api\/drafts\/(.+)\/(approve|post-now|reject)$/);
   if (draftMatch && req.method === "POST") {
     const [, id, action] = draftMatch;
     const draft = state.drafts.find((d) => d.id === decodeURIComponent(id));
     if (!draft) return send(res, 404, { error: "Draft not found" });
     if (draft.status !== "waiting") return send(res, 400, { error: `Draft already ${draft.status}` });
+    if (hasPosted(draft)) {
+      return send(res, 400, { error: "Draft already posted — its lifecycle history shows a post; posting twice is not allowed." });
+    }
+    if (action !== "reject") {
+      const quality = qualityReview(draft);
+      if (quality.blocked) {
+        return send(res, 400, { error: "Draft fails the Muse quality review — posting is blocked.", quality });
+      }
+    }
     applyDraftDecision(draft, action, config.postingTimes);
+    // Cross-posting: an approved or posted draft gets one record per
+    // platform (Instagram Reels + YouTube Shorts), scheduled or
+    // simulated-posted; paused platforms are skipped, visibly.
+    let crossPosts = [];
+    if (action === "approve" || action === "post-now") {
+      const connections = loadConnections();
+      crossPosts = createCrossPostsForDraft(state, draft, {
+        scheduledFor: action === "approve" ? draft.scheduledFor : null,
+        connections,
+      });
+    }
     recordDecision(state, action !== "reject");
     saveState(state);
-    return send(res, 200, { draft, approvalsInRow: state.approvalsInRow });
+    return send(res, 200, { draft, approvalsInRow: state.approvalsInRow, crossPosts });
   }
   // Render a draft's captions into a real 1080x1920 MP4. Honest limit:
   // the background is a generated demo gradient, not real footage
@@ -110,6 +184,7 @@ const server = createServer(async (req, res) => {
           d.renderSrt = result.srt;
           d.renderedAt = new Date().toISOString();
           delete d.renderError;
+          addHistory(d, "rendered", `Rendered to ${result.mp4} (1080x1920, demo background).`);
           saveState(s);
         }
         console.log(`render done: ${draftId} → ${result.mp4}`);
@@ -120,6 +195,7 @@ const server = createServer(async (req, res) => {
         if (d) {
           d.renderStatus = "failed";
           d.renderError = err.message;
+          addHistory(d, "failed", `Render failed: ${err.message}`);
           saveState(s);
         }
         console.error(`render failed: ${draftId}: ${err.message}`);
@@ -140,12 +216,100 @@ const server = createServer(async (req, res) => {
   }
   // Explicit autopilot step (also what the scheduler does at posting
   // times): when autopilot is ON, approve the next waiting draft for
-  // the next posting time.
+  // the next posting time. Respects the quality gate and paused
+  // connections (see src/autopilot.js); the approved draft gets its
+  // cross-post records, scheduled for its posting time.
   if (url.pathname === "/api/autopilot/approve-next" && req.method === "POST") {
-    const result = approveNextAtPostingTime(state, config.postingTimes);
+    const connections = loadConnections();
+    const result = approveNextAtPostingTime(state, config.postingTimes, new Date(), connections);
     if (!result.ok) return send(res, 400, result);
+    const crossPosts = createCrossPostsForDraft(state, result.draft, {
+      scheduledFor: result.scheduledFor,
+      connections,
+    });
     saveState(state);
-    return send(res, 200, { ...result, approvalsInRow: state.approvalsInRow });
+    return send(res, 200, { ...result, approvalsInRow: state.approvalsInRow, crossPosts });
+  }
+
+  // --- Connections (Katran: "Open Connections, press Continue with
+  // Facebook, and select the Page and the Instagram account when
+  // Facebook asks.") — SIMULATED here: no real OAuth exists, so the
+  // token stored is a labelled simulated token, never a real one.
+  // Disconnect deletes the token immediately (Katran: "One button
+  // removes the connection and deletes your access token.").
+  if (url.pathname === "/api/connections" && req.method === "GET") {
+    return send(res, 200, {
+      connections: loadConnections(),
+      simulated: true,
+      note: "Simulated connections — no real OAuth exists in this project; tokens are simulated, never real credentials.",
+    });
+  }
+  if (url.pathname === "/api/connections" && req.method === "POST") {
+    const body = await readJsonBody(req);
+    if (!body) return send(res, 400, { error: "Invalid JSON body." });
+    const list = loadConnections();
+    const result = addConnection(list, body);
+    if (!result.ok) return send(res, 400, result);
+    saveConnections(result.list);
+    return send(res, 201, { connection: result.connection, simulated: true });
+  }
+  const connMatch = url.pathname.match(/^\/api\/connections\/(.+)\/(pause|resume|disconnect)$/);
+  if (connMatch && req.method === "POST") {
+    const [, id, action] = connMatch;
+    const list = loadConnections();
+    const fn = { pause: pauseConnection, resume: resumeConnection, disconnect: disconnectConnection }[action];
+    const result = fn(list, decodeURIComponent(id));
+    if (!result.ok) {
+      return send(res, result.error === "Connection not found." ? 404 : 400, result);
+    }
+    saveConnections(list);
+    return send(res, 200, result);
+  }
+
+  // --- Posted page (Katran: "Each reel goes to Instagram and YouTube
+  // Shorts together." / "Both show on your Posted page with a link.")
+  // Simulated cross-post records — nothing was really uploaded.
+  if (url.pathname === "/api/posted" && req.method === "GET") {
+    return send(res, 200, {
+      posted: state.posted ?? [],
+      simulated: true,
+      note: "Simulated cross-posts — nothing was really uploaded; no real posting integration exists.",
+    });
+  }
+
+  // --- Dashboard (REEL-INSPIRED, not a Katran website fact — see
+  // src/dashboard.js). Real counts from state; per-reel views are
+  // example / fixture views, never real analytics.
+  if (url.pathname === "/api/dashboard" && req.method === "GET") {
+    return send(res, 200, buildDashboard(state, config));
+  }
+
+  // --- Data deletion (Katran privacy policy + data-deletion page).
+  // Request → confirmation code (30-day expiry); check by code;
+  // confirm deletes the stored data (state, brains, connections,
+  // renders) and keeps the completed request as the record. The email
+  // route is a documented process only — this project has no mailbox.
+  if (url.pathname === "/api/data-deletion/request" && req.method === "POST") {
+    const request = requestDeletion();
+    return send(res, 201, {
+      ...request,
+      note: "Keep this confirmation code — check the request status with it; confirming deletes your stored data.",
+    });
+  }
+  if (url.pathname === "/api/data-deletion/check" && req.method === "GET") {
+    const code = url.searchParams.get("code");
+    if (!code) return send(res, 400, { error: "Missing ?code=… query parameter." });
+    return send(res, 200, checkDeletion(code));
+  }
+  if (url.pathname === "/api/data-deletion/confirm" && req.method === "POST") {
+    const body = await readJsonBody(req);
+    if (!body || !body.code) return send(res, 400, { error: "Missing code in JSON body." });
+    const result = confirmDeletion(body.code);
+    if (!result.ok) return send(res, 400, result);
+    return send(res, 200, {
+      ...result,
+      note: "Stored data deleted: state, brains, connections and renders. The completed request record is kept as the record of the deletion.",
+    });
   }
 
   // --- Static files ---

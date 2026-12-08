@@ -6,6 +6,7 @@ import { pickReels } from "./scoring.js";
 import { getCollector } from "./collectors/index.js";
 import { loadBrains, getPageBrain, writeScript } from "./brain.js";
 import { buildCaptionPlan } from "./captions.js";
+import { addHistory } from "./lifecycle.js";
 
 export async function runDailyPick(state, cfg, brains = loadBrains()) {
   const collector = getCollector(cfg.collector);
@@ -27,7 +28,7 @@ export async function runDailyPick(state, cfg, brains = loadBrains()) {
     // not real footage (this project has no source video yet).
     const pageBrain = getPageBrain(brains, pick.page);
     const script = writeScript(pick, pageBrain, brains.designer);
-    newDrafts.push({
+    const draft = {
       id: `draft-${pick.id}`,
       pickId: pick.id,
       page: pick.page,
@@ -42,7 +43,12 @@ export async function runDailyPick(state, cfg, brains = loadBrains()) {
       captions: buildCaptionPlan({ hook: pick.hook, text: script.text }, pick.durationS),
       status: "waiting",
       createdAt: now,
-    });
+    };
+    // Lifecycle audit trail starts at creation (Katran's privacy
+    // policy: drafts and what happened to each one, to avoid posting
+    // twice — see src/lifecycle.js).
+    addHistory(draft, "created", `Draft created from pick ${pick.id} (${pick.score}x).`);
+    newDrafts.push(draft);
   }
 
   state.picks = results.map((r) => ({ ...r, createdAt: now }));

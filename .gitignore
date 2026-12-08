@@ -2,6 +2,8 @@ node_modules/
 data/state.json
 data/renders/
 data/picks-*.json
+data/connections.json
+data/deletion-requests.json
 .env
 .DS_Store
 data/brains.json

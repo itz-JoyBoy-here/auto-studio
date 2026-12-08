@@ -29,10 +29,70 @@
   </section>
 
   <section class="card">
+    <h2>Dashboard <span class="muted">— reel-inspired, counts from this project</span></h2>
+    <p class="muted">Real counts from picks-studio's own state. Per-reel views
+    are example / fixture views, not real analytics. The dashboard is
+    inspired by the creator's Instagram reel — Katran's website does
+    not describe a dashboard.</p>
+    <div id="dashboard"><p class="muted">Loading dashboard…</p></div>
+  </section>
+
+  <section class="card">
+    <h2>Connections <span class="muted">— simulated, no real accounts</span></h2>
+    <p class="muted">Katran: “Open Connections, press Continue with Facebook, and
+    select the Page and the Instagram account when Facebook asks.” Here
+    there is no real OAuth — connections are <strong>simulated</strong>
+    (labelled token, never a real credential) so cross-posting and
+    autopilot can be tried honestly. Pausing a connection pauses
+    autopilot and cross-posts for that platform. Disconnect deletes the
+    token right away.</p>
+    <form id="conn-form" class="inline-form">
+      <select id="conn-platform" aria-label="Platform">
+        <option value="instagram">Instagram</option>
+        <option value="youtube">YouTube</option>
+      </select>
+      <input id="conn-account" type="text" placeholder="Account / Page name" aria-label="Account or Page name">
+      <input id="conn-page" type="text" placeholder="Facebook Page (Instagram only, optional)" aria-label="Facebook Page">
+      <button type="submit" class="primary">Add connection (simulated)</button>
+    </form>
+    <div id="connections"><p class="muted">No connections yet — both platforms post as simulated until one is added and paused.</p></div>
+  </section>
+
+  <section class="card">
     <h2>Drafts <span class="muted">— waiting for your OK</span></h2>
     <p class="muted">Ask-first mode: every reel waits here until you approve it.
     After <strong>10 approvals in a row</strong>, autopilot unlocks.</p>
     <div id="drafts"><p class="muted">No drafts yet — run today's picks.</p></div>
+  </section>
+
+  <section class="card">
+    <h2>Posted <span class="muted">— simulated cross-posts</span></h2>
+    <p class="muted">Each reel goes to Instagram and YouTube Shorts together — as
+    simulated records here, since nothing is really uploaded yet. A
+    paused platform shows as skipped, not silent.</p>
+    <div id="posted"><p class="muted">Nothing posted yet.</p></div>
+  </section>
+
+  <section class="card">
+    <h2>Data deletion <span class="muted">— your data, your code</span></h2>
+    <p class="muted">Katran: disconnect deletes your access token right away;
+    removing the app on Facebook gives a confirmation code checkable on
+    the data-deletion page; or by email, deleted within 30 days. Here:
+    request a deletion to get a confirmation code, check it, and
+    confirm to delete your stored data (state, brains, connections,
+    renders). Disconnecting a connection above also deletes its token
+    immediately. The email route is a documented process only — this
+    project has no mailbox.</p>
+    <div class="cta-row">
+      <button id="deletion-request-btn" class="secondary">Request data deletion</button>
+    </div>
+    <p id="deletion-request-result" class="muted small"></p>
+    <form id="deletion-check-form" class="inline-form">
+      <input id="deletion-code" type="text" placeholder="Confirmation code (e.g. KAT-ABC123)" aria-label="Confirmation code">
+      <button type="submit" class="secondary">Check request</button>
+      <button id="deletion-confirm-btn" type="button" class="secondary">Confirm deletion</button>
+    </form>
+    <p id="deletion-check-result" class="muted small"></p>
   </section>
 
   <section class="card">

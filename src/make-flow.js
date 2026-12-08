@@ -14,16 +14,24 @@
 import { loadBrains } from "./brain.js";
 import { runDailyPick } from "./picks.js";
 import { approveNextAtPostingTime, nextPostingTime } from "./autopilot.js";
+import { loadConnections } from "./connections.js";
+import { createCrossPostsForDraft } from "./crosspost.js";
 
 export async function runMake(state, config, brains = loadBrains()) {
   const { picks, newDrafts } = await runDailyPick(state, config, brains);
 
   let autopilotNote;
   if (state.autopilot) {
-    const res = approveNextAtPostingTime(state, config.postingTimes);
-    autopilotNote = res.ok
-      ? `Autopilot is on — approved "${res.draft.title}" for ${res.scheduledFor}.`
-      : `Autopilot is on — ${res.reason}`;
+    const connections = loadConnections();
+    const res = approveNextAtPostingTime(state, config.postingTimes, new Date(), connections);
+    if (res.ok) {
+      // The approved draft gets its cross-post records now, scheduled
+      // for its posting time (paused platforms are skipped).
+      createCrossPostsForDraft(state, res.draft, { scheduledFor: res.scheduledFor, connections });
+      autopilotNote = `Autopilot is on — approved "${res.draft.title}" for ${res.scheduledFor}.`;
+    } else {
+      autopilotNote = `Autopilot is on — ${res.reason}`;
+    }
   } else {
     autopilotNote = "Autopilot is off.";
   }

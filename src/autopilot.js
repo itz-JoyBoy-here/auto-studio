@@ -11,6 +11,17 @@
 //   reject    — rejected; resets the streak and switches autopilot off
 // All three are approval-streak decisions: approve and post-now count
 // as approvals, reject resets the streak.
+//
+// Quality gate: no draft is approved or posted — by hand or by
+// autopilot — unless it passes the Muse quality review
+// (src/muse-ai.js qualityReview). A draft that fails (missing hook /
+// script / captions, or an unverified banned claim) is left waiting;
+// there is no `force` override. Duration outside 45–60s is a warning
+// only (see muse-ai.js), so the fixture drafts (28–41s) still pass.
+
+import { qualityReview } from "./muse-ai.js";
+import { addHistory } from "./lifecycle.js";
+import { anyPostablePlatform } from "./connections.js";
 
 export function canUnlockAutopilot(state, unlockStreak) {
   return state.approvalsInRow >= unlockStreak;
@@ -50,13 +61,16 @@ export function applyDraftDecision(draft, action, postingTimes, now = new Date()
     draft.status = "approved";
     draft.scheduledFor = nextPostingTime(now, postingTimes);
     draft.approvedBy = "you";
+    addHistory(draft, "approved", `Approved for ${draft.scheduledFor}.`);
   } else if (action === "post-now") {
     draft.status = "posted-now";
     draft.scheduledFor = null;
     draft.approvedBy = "you";
+    addHistory(draft, "posted", "Posted now (simulated — no real posting yet).");
   } else if (action === "reject") {
     draft.status = "rejected";
     draft.scheduledFor = null;
+    addHistory(draft, "rejected", "Rejected.");
   } else {
     throw new Error(`Unknown draft decision: ${action}`);
   }
@@ -69,12 +83,28 @@ export function applyDraftDecision(draft, action, postingTimes, now = new Date()
 // When autopilot is ON it approves the oldest waiting draft for the
 // next posting time and records the approval; otherwise it says why
 // nothing happened.
-export function approveNextAtPostingTime(state, postingTimes, now = new Date()) {
+//
+// Two gates, both honest:
+//   - quality: the oldest waiting draft that PASSES the Muse quality
+//     review is approved; a failing draft is skipped and left
+//     waiting (its quality verdict in GET /api/drafts says why). If
+//     no waiting draft passes, nothing is approved.
+//   - connections: if connections are passed and every platform is
+//     paused/disconnected, autopilot has nowhere to post and refuses.
+export function approveNextAtPostingTime(state, postingTimes, now = new Date(), connections = []) {
   if (!state.autopilot) return { ok: false, reason: "Autopilot is off." };
-  const draft = state.drafts.find((d) => d.status === "waiting");
-  if (!draft) return { ok: false, reason: "No waiting drafts." };
+  if (!anyPostablePlatform(connections)) {
+    return { ok: false, reason: "All connections are paused or disconnected — autopilot has nowhere to post." };
+  }
+  const waiting = state.drafts.filter((d) => d.status === "waiting");
+  if (!waiting.length) return { ok: false, reason: "No waiting drafts." };
+  const draft = waiting.find((d) => !qualityReview(d).blocked);
+  if (!draft) {
+    return { ok: false, reason: "No waiting draft passes the quality review — check each draft's quality verdict." };
+  }
   applyDraftDecision(draft, "approve", postingTimes, now);
   draft.approvedBy = "autopilot";
+  addHistory(draft, "autopilot-approved", `Autopilot approved for ${draft.scheduledFor}.`);
   recordDecision(state, true);
   return { ok: true, draft, scheduledFor: draft.scheduledFor };
 }
