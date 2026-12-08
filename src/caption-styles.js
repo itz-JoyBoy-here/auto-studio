@@ -8,9 +8,13 @@
 // text / active / outline colours, words per caption and saved
 // profiles. This module is the same *design*, written from scratch
 // for this project: our styles live in the same ASS units our
-// render already uses (FontSize ~11 renders at ~70px on a
-// 1920-tall frame — see src/render.js), our colours are hex
-// (#RRGGBB) validated here, and nothing is copied from Neon's code.
+// render uses, and the sizes are Neon's own numbers — measured
+// 2026-12-08, FontSize N renders about N x 0.82 px tall on a
+// 1080x1920 frame (72 -> ~59px, 11 -> ~9px, i.e. unreadable).
+// The first version "rescaled" Neon's 72 down to 11 on a false
+// claim that libass scales by video_height / 288 — it does not, and
+// the captions came out tiny. Do not rescale again. Our colours are
+// hex (#RRGGBB) validated here, and nothing is copied from Neon's code.
 //
 // A style is a preset plus per-draft overrides, stored on the draft
 // as `draft.captionStyle`. The render burns the resolved style into
@@ -22,7 +26,7 @@ export const CAPTION_STYLES = {
     label: "Clean",
     blurb: "White on a dark box, whole line at once. The original auto-studio look.",
     font: "Arial",
-    size: 11,
+    size: 64,
     textColor: "#FFFFFF",
     activeColor: "#FFFFFF",
     outlineColor: "#000000",
@@ -39,7 +43,7 @@ export const CAPTION_STYLES = {
     label: "Karaoke",
     blurb: "White line, the word being spoken turns yellow. Neon's default style.",
     font: "Arial",
-    size: 13,
+    size: 72,
     textColor: "#FFFFFF",
     activeColor: "#FFE500",
     outlineColor: "#000000",
@@ -56,7 +60,7 @@ export const CAPTION_STYLES = {
     label: "Neon",
     blurb: "Lime words, pink active word, purple outline — the GTA Neon look.",
     font: "Arial",
-    size: 11,
+    size: 72,
     textColor: "#EFFF43",
     activeColor: "#FF45A8",
     outlineColor: "#310C56",
@@ -73,7 +77,7 @@ export const CAPTION_STYLES = {
     label: "Hormozi",
     blurb: "Big white words, yellow active word that pops in. Bold, high contrast.",
     font: "Arial",
-    size: 13,
+    size: 80,
     textColor: "#FFFFFF",
     activeColor: "#FFFF00",
     outlineColor: "#000000",
@@ -90,7 +94,7 @@ export const CAPTION_STYLES = {
     label: "MrBeast",
     blurb: "Yellow words, orange active word, thick black outline. Loud by design.",
     font: "Arial",
-    size: 14,
+    size: 88,
     textColor: "#FFFF00",
     activeColor: "#FF6600",
     outlineColor: "#000000",
@@ -107,7 +111,7 @@ export const CAPTION_STYLES = {
     label: "TikTok",
     blurb: "Classic TikTok: mixed case, black stroke, lime word being spoken.",
     font: "Arial",
-    size: 11,
+    size: 64,
     textColor: "#FFFFFF",
     activeColor: "#D4FB58",
     outlineColor: "#000000",
@@ -124,7 +128,7 @@ export const CAPTION_STYLES = {
     label: "One word",
     blurb: "One huge word at a time, centre frame. Maximum punch, minimum reading.",
     font: "Arial",
-    size: 18,
+    size: 96,
     textColor: "#FFE500",
     activeColor: "#FFE500",
     outlineColor: "#000000",
@@ -180,7 +184,7 @@ export function validateCaptionStyle(input = {}) {
   return {
     styleId,
     font: cleanFont(raw.font, preset.font),
-    size: clampInt(raw.size ?? preset.size, preset.size, 8, 20),
+    size: clampInt(raw.size ?? preset.size, preset.size, 32, 120),
     textColor: isHex(raw.textColor) ? raw.textColor.toUpperCase() : preset.textColor,
     activeColor: isHex(raw.activeColor) ? raw.activeColor.toUpperCase() : preset.activeColor,
     outlineColor: isHex(raw.outlineColor) ? raw.outlineColor.toUpperCase() : preset.outlineColor,

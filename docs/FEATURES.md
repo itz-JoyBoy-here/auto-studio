@@ -980,8 +980,8 @@ plain `.srt` with a hard-coded force_style. The `.srt` is still
 written alongside. Design adapted from NeonClipping (see
 `docs/NEON_EVIDENCE.md`); implementation is original.
 
-**Honest limit:** captions are the script — word timings are an
-even-spread estimate, not a transcription, because renders use a
+**Honest limit (before 2026-12-08):** captions were the script — word timings were an
+even-spread estimate, not a transcription, because renders used a
 demo gradient background with no audio. For real footage the
 accurate sources are YouTube's own word-timed captions first,
 Whisper word timestamps second (see `docs/VIDEO_FROM_SCRIPT.md`).
@@ -990,6 +990,60 @@ Whisper word timestamps second (see `docs/VIDEO_FROM_SCRIPT.md`).
 builder, render .ass, preview UI, style suggestion); live render
 with the Karaoke style verified on a scratch copy (see the
 verification note at the end of this file).
+
+### 21. AI voiceover + real video from script (2026-12-08)
+
+The render is no longer silent, and the captions are no longer
+tiny. Two things the user caught in the first preview: the video
+was a plain gradient with small text and no audio at all.
+
+**Voiceover:** every render narrates the draft with an AI voice
+(gTTS, Indian English, free, no key — `src/voiceover.js`). The
+narration is built from the draft's real fields only: the hook,
+the title, and the one real number the pick carries (views, and
+how many times the usual). The outline beats in the script are
+the editorial plan, not spoken words — reading them aloud would
+sound like reading an outline. Each narration line is synthesised
+separately, its duration measured with ffprobe, and the lines are
+concatenated with short silences. The voiceover MP3 is saved
+next to the video (`.voiceover.mp3`) and linked from the preview
+card for download.
+
+**Real timings:** the caption plan is now built from the
+voiceover's measured line spans (`planFromTimedLines`), so
+captions and audio agree. Words inside a line are still spread
+evenly, but the error is bounded by one line (a few seconds)
+instead of the whole video. The video's duration is the
+voiceover's duration, not the draft's estimate.
+
+**Caption size fix (measured, not theorised):** FontSize 11
+rendered ~9px tall — unreadable, which is exactly what the first
+preview showed. Measured 2026-12-08: FontSize N renders about
+N × 0.82px tall on a 1080x1920 frame. Neon's own 72 was right
+all along; the first version "rescaled" it to 11 on a false claim
+that libass scales by video_height / 288. Presets are now
+64–96 (Clean 64, Karaoke/Neon 72, Hormozi 80, MrBeast 88, One
+word 96), validation range 32–120.
+
+**Living background:** the picture is still generated (no real
+footage), but it moves — slow pan, gentle hue drift, one coloured
+scene bar per narration line (niche palette), and a progress bar
+along the bottom edge. The preview card now also shows what the
+voiceover says, so the spoken words are visible before approving.
+
+**Honest limits:** the picture is still a generated gradient,
+not real footage; the voice is AI (gTTS), not a human; the
+narration speaks the draft's real fields, not a full written
+script — when Muse writes real scripts from real picks, the
+voiceover should speak the script itself. Edge-tts (Microsoft
+neural voices, with word-boundary timings) was NOT wired in: it
+could not be verified from the build machine.
+
+**Verification:** 239 tests pass (9 new: voiceover narration,
+timed plans, live gTTS synthesis, render with audio); live render
+verified on a scratch copy — audio stream present, 1080x1920,
+frames checked visually (see the verification note at the end of
+this file).
 
 ## 26-item feature scan (2026-12-08, complete)
 
@@ -1151,8 +1205,36 @@ restart.
   analytics — all simulated/example and labelled.
 - Scheduler is in-process (only runs while the server runs); render is
   slow (~2x realtime on this VM, ~2.5 min wall-clock for a 41s clip)
-  and uses the demo gradient background.
+  and uses a generated gradient background (now living: hue drift,
+  scene bars, progress bar) instead of real footage.
 - Docker files are untested by a real build/run (no Docker on this VM).
 - The live Chrome check on the user's own machine is the parent
   agent's job — this verification used curl + the served UI on the dev
   VM, not a live browser.
+- The voiceover is AI (gTTS), not a human voice; it narrates the
+  draft's real fields, not a full written script. Edge-tts was not
+  wired in (unverifiable from this VM).
+
+## Verification note — AI voiceover + caption size fix (2026-12-08)
+
+Live render of `draft-@financewala:salary` on a scratch copy, via
+the API (POST render, poll to done, ~45s wall-clock):
+
+- Narration (4 lines, all real): hook 0–3.36s, "This is about:
+  Why your salary feels smaller every year." 3.66–8.1s, "The
+  number behind it: 52,000 views, 5.2 times the usual for
+  financewala." 8.4–16.1s, "One thing to do today." 16.4–18.32s.
+  A first run caught a real bug: the number line was missing —
+  drafts never stored `views`. Fixed in `src/picks.js` (new
+  drafts) + `src/draft-repair.js` (backfill from the pick on boot).
+- Video 1080x1920, 18.83s; audio stream 18.82s (mean volume
+  −17.9 dB on the voiceover MP3 — real speech, not silence).
+  `.mp4` + `.srt` + `.ass` + `.voiceover.mp3` written; voiceover
+  serves 200 as `audio/mpeg`.
+- Frames viewed: t=1s "Your salary didn't" big and readable with
+  a teal scene bar; t=6s "Why your salary feels" with a lime bar;
+  t=12s "52,000 views," with a sky bar; progress bar grows along
+  the bottom. Caption size measured first: FontSize 11 rendered
+  ~9px tall (the tiny text in the user's screenshot); presets are
+  now 64–96.
+- 240 tests pass (10 new since the preview batch).

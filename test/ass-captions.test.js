@@ -86,7 +86,7 @@ test("buildAss full_line: one event per group, no per-word highlight", () => {
   assert.equal(events.length, 2, "two 5-word lines -> two groups");
   assert.doesNotMatch(ass, /\\t\(0,110/);
   // Clean keeps the dark box background (BorderStyle 3, BackColour &H80000000&).
-  assert.match(ass, /Style: Main,Arial,11,&H00FFFFFF&,&H00FFFFFF&,&H00000000&,&H80000000&,-1,0,0,0,100,100,0,0,3,1,0,2,50,50,30,1/);
+  assert.match(ass, /Style: Main,Arial,64,&H00FFFFFF&,&H00FFFFFF&,&H00000000&,&H80000000&,-1,0,0,0,100,100,0,0,3,1,0,2,50,50,30,1/);
 });
 
 test("buildAss one_by_one shows a single word per event", () => {

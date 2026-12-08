@@ -160,3 +160,40 @@ export function ensureHookFirstPlan(script, durationS) {
   if (!hook.trim()) return plan;
   return buildCaptionPlan({ hook, text: `${hook} ${text}`.trim() }, durationS);
 }
+
+// Build a caption plan from REAL line timings — the voiceover's
+// measured line spans (src/voiceover.js), not an even spread over
+// the whole video. Each line's words spread evenly INSIDE that
+// line's span only, so the timing error is bounded by one line's
+// length (a few seconds) instead of the video's. Lines are never
+// merged across a boundary: the boundary is a real pause in the
+// audio. The first line is the hook, starting at 0, so the hook
+// guarantee holds by construction.
+export function planFromTimedLines(lines) {
+  const timed = (Array.isArray(lines) ? lines : []).filter(
+    (l) => l && typeof l.text === "string" && l.text.trim() && typeof l.start === "number" && typeof l.end === "number" && l.end > l.start,
+  );
+  const out = [];
+  for (const line of timed) {
+    const words = line.text.split(/\s+/).filter(Boolean);
+    const perWord = (line.end - line.start) / words.length;
+    for (let i = 0; i < words.length; i += WORDS_PER_LINE) {
+      const chunk = words.slice(i, i + WORDS_PER_LINE);
+      out.push({
+        start: round2(line.start + i * perWord),
+        end: round2(line.start + (i + chunk.length) * perWord),
+        text: chunk.join(" "),
+      });
+    }
+  }
+  const srt = out
+    .map((l, i) => `${i + 1}\n${srtTime(l.start)} --> ${srtTime(l.end)}\n${l.text}`)
+    .join("\n\n");
+  return {
+    hook: timed[0]?.text ?? "",
+    format: "9:16",
+    lines: out,
+    srt,
+    note: "Caption plan timed to the voiceover's measured line spans (src/voiceover.js) — line timings are real audio, word timings inside a line are an even spread.",
+  };
+}

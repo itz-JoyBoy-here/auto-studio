@@ -40,23 +40,42 @@ test("subtitles path escaping handles the ':' in draft ids", () => {
   assert.equal(escapeSubtitlesPath("data/renders/draft-@financewala:salary.srt"), "'data/renders/draft-@financewala\\:salary.srt'");
 });
 
-test("buildFfmpegArgs targets 1080x1920, the draft duration, burned-in .ass captions", () => {
+test("buildFfmpegArgs targets 1080x1920, the draft duration, voiceover audio, burned-in .ass captions", () => {
   const args = buildFfmpegArgs({
     durationS: 28,
     subsPath: "data/renders/draft-@financewala:503020.ass",
     bgPath: "/tmp/bg.png",
+    audioPath: "/tmp/voiceover.mp3",
     outPath: "data/renders/draft-@financewala:503020.mp4",
+    bars: [{ start: 0, end: 4, color: "2DD4BF" }],
   });
   assert.ok(args.includes("libx264"));
   assert.ok(args.includes("yuv420p"));
+  assert.ok(args.includes("/tmp/voiceover.mp3"), "voiceover is an input");
+  assert.ok(args.includes("aac"), "audio encoded, not dropped");
+  assert.ok(!args.includes("-an"), "no -an when there is a voiceover");
   assert.equal(args[args.indexOf("-t") + 1], "28");
   const vf = args[args.indexOf("-vf") + 1];
   assert.match(vf, /crop=1080:1920/);
+  assert.match(vf, /hue=h=/, "living background: hue drift");
+  assert.match(vf, /drawbox=x=0:y=0:w=1080:h=14:color=2DD4BF/, "scene bar for the first line");
+  assert.match(vf, /drawbox=x=0:y=1906:w='1080\*t\/28':h=8:color=EFFF43/, "progress bar");
   assert.match(vf, /subtitles='data\/renders\/draft-@financewala\\:503020\.ass'/);
   // The style lives inside the .ass file now, not in a force_style
   // override — a style change re-renders with a new .ass.
   assert.doesNotMatch(vf, /force_style/);
   assert.equal(args.at(-1), "data/renders/draft-@financewala:503020.mp4");
+});
+
+test("buildFfmpegArgs without audio keeps -an (no silent-track surprise)", () => {
+  const args = buildFfmpegArgs({
+    durationS: 10,
+    subsPath: "x.ass",
+    bgPath: "/tmp/bg.png",
+    outPath: "x.mp4",
+  });
+  assert.ok(args.includes("-an"));
+  assert.ok(!args.includes("aac"));
 });
 
 test("buildBackgroundArgs generates one frame from the lavfi gradient", () => {
@@ -122,42 +141,61 @@ test("ffmpegMissingMessage names this machine, gives Windows steps, never mentio
   assert.doesNotMatch(msg, /8\.1\.2/);
 });
 
-// --- Integration: actually runs ffmpeg on a short synthetic draft ---
+// --- Integration: actually runs ffmpeg + gTTS on a short draft ---
+// Needs ffmpeg AND gTTS (network to Google's TTS endpoint); skipped
+// where either is missing, so the suite stays green offline.
 
-test("integration: renderDraft produces a real 1080x1920 MP4 + .srt + .ass for a 3s draft", async (t) => {
+test("integration: renderDraft produces a real 1080x1920 MP4 with audio + .srt + .ass + voiceover", async (t) => {
   if (!ffmpegAvailable()) t.skip("ffmpeg not installed");
+  const { gttsAvailable } = await import("../src/voiceover.js");
+  if (!gttsAvailable()) t.skip("gtts not installed");
   const outDir = mkdtempSync(join(tmpdir(), "picks-studio-render-test-"));
   t.after(() => rmSync(outDir, { recursive: true, force: true }));
   const draft = {
     id: "test-render",
     title: "Test render",
-    script: "one two three four five six seven eight",
-    durationS: 3,
-    captions: buildCaptionPlan({ hook: "Hook.", text: "one two three four five six seven eight" }, 3),
+    hook: "Hook here.",
+    views: 52000,
+    score: 5.2,
+    page: "@financewala",
+    niche: "finance",
+    script: "Hook here. This is about: Test render.",
     captionStyle: { styleId: "karaoke" },
   };
-  const { mp4, srt, ass, durationS, styleId } = await renderDraft(draft, { outDir });
-  assert.equal(durationS, 3);
+  const { mp4, srt, ass, voiceover, durationS, styleId, narration } = await renderDraft(draft, { outDir });
   assert.equal(styleId, "karaoke");
+  assert.ok(narration.length >= 3, "hook + about + number lines");
+  assert.ok(narration[0].text.startsWith("Hook here."), "narration opens with the hook");
+  assert.ok(durationS > 3, `voiceover sets the duration (${durationS}s)`);
   assert.ok(existsSync(mp4), "mp4 exists");
   assert.ok(existsSync(srt), "srt exists");
   assert.ok(existsSync(ass), "ass exists");
+  assert.ok(existsSync(voiceover), "voiceover mp3 exists");
   assert.ok(statSync(mp4).size > 10_000, `mp4 is non-trivial (${statSync(mp4).size} bytes)`);
-  assert.match(readFileSync(srt, "utf8"), /one two three four five/);
+  assert.ok(statSync(voiceover).size > 1_000, "voiceover is non-trivial");
+  assert.match(readFileSync(srt, "utf8"), /Hook here/);
+  assert.match(readFileSync(srt, "utf8"), /52,000/);
+  assert.match(readFileSync(srt, "utf8"), /views, 5\.2 times the usual/);
   // The .ass carries the karaoke style: yellow active word, one
   // Dialogue event per word.
   const assText = readFileSync(ass, "utf8");
   assert.match(assText, /&H0000E5FF&/);
   assert.ok(assText.split("\n").filter((l) => l.startsWith("Dialogue:")).length >= 8);
-  // ffprobe: 1080x1920, duration == draft duration.
+  // ffprobe: 1080x1920 video AND an audio stream, duration == the
+  // voiceover's duration.
   const probe = spawnSync(
     "ffprobe",
-    ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,duration", "-of", "json", mp4],
+    ["-v", "error", "-show_entries", "stream=codec_type,width,height,duration", "-of", "json", mp4],
     { encoding: "utf8" },
   );
   assert.equal(probe.status, 0, probe.stderr);
-  const stream = JSON.parse(probe.stdout).streams[0];
-  assert.equal(stream.width, 1080);
-  assert.equal(stream.height, 1920);
-  assert.ok(Math.abs(Number(stream.duration) - 3) < 0.1, `duration ${stream.duration} ~= 3s`);
+  const streams = JSON.parse(probe.stdout).streams;
+  const video = streams.find((s) => s.codec_type === "video");
+  const audio = streams.find((s) => s.codec_type === "audio");
+  assert.ok(video, "video stream exists");
+  assert.ok(audio, "audio stream exists — the render is not silent");
+  assert.equal(video.width, 1080);
+  assert.equal(video.height, 1920);
+  assert.ok(Math.abs(Number(video.duration) - durationS) < 0.5, `duration ${video.duration} ~= ${durationS}s`);
+  assert.ok(Math.abs(Number(audio.duration) - durationS) < 0.5, `audio ${audio.duration} ~= ${durationS}s`);
 });

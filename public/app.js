@@ -415,7 +415,7 @@ function styleEditorHtml(d) {
     <label>Preset <select data-style-field="preset">${styles.map((s) => option(s.id, s.label, current.styleId === s.id)).join("")}</select></label>
     <label>Position <select data-style-field="position">${["bottom", "middle", "top"].map((p) => option(p, p, current.position === p)).join("")}</select></label>
     <label>Animation <select data-style-field="animation">${["highlight", "full_line", "pop_in", "one_by_one"].map((a) => option(a, a.replace("_", " "), current.animation === a)).join("")}</select></label>
-    <label>Size <input type="range" min="8" max="20" step="1" value="${current.size}" data-style-field="size"> <span data-size-value>${current.size}</span></label>
+    <label>Size <input type="range" min="32" max="120" step="1" value="${current.size}" data-style-field="size"> <span data-size-value>${current.size}</span></label>
     <label>Text <input type="color" value="${esc(current.textColor)}" data-style-field="textColor"></label>
     <label>Active word <input type="color" value="${esc(current.activeColor)}" data-style-field="activeColor"></label>
     <label>Outline <input type="color" value="${esc(current.outlineColor)}" data-style-field="outlineColor"></label>
@@ -433,10 +433,13 @@ function previewBlockHtml(d) {
   }
   const file = d.renderMp4.split(/[\\/]/).pop();
   const srtFile = d.renderSrt ? d.renderSrt.split(/[\\/]/).pop() : null;
+  const voFile = d.renderVoiceover ? d.renderVoiceover.split(/[\\/]/).pop() : null;
+  const narration = Array.isArray(d.renderNarration) ? d.renderNarration : [];
   return `<div class="preview-block">
     <h4>Preview — this is the real render, not a mock</h4>
     <video controls preload="metadata" src="/renders/${encodeURIComponent(file)}" style="width:100%;max-width:360px;aspect-ratio:9/16"></video>
-    <p class="muted small">Style: ${esc(captionStyleLabel(d.captionStyle?.styleId ?? "clean"))}${srtFile ? ` · <a href="/renders/${encodeURIComponent(srtFile)}" target="_blank" rel="noopener">Download captions (.srt)</a>` : ""}</p>
+    <p class="muted small">Style: ${esc(captionStyleLabel(d.captionStyle?.styleId ?? "clean"))}${srtFile ? ` · <a href="/renders/${encodeURIComponent(srtFile)}" target="_blank" rel="noopener">Download captions (.srt)</a>` : ""}${voFile ? ` · <a href="/renders/${encodeURIComponent(voFile)}" target="_blank" rel="noopener">Download voiceover (.mp3)</a>` : ""}</p>
+    ${narration.length ? `<p class="muted small">Voiceover (AI, en-IN) says: ${esc(narration.map((l) => l.text).join(" "))}</p>` : ""}
     ${styleEditorHtml(d)}
   </div>`;
 }
@@ -468,7 +471,7 @@ async function loadDrafts() {
     const fb = draftFeedback[d.id];
     if (fb && fb.text.startsWith("Render started in the background")) {
       if (d.renderStatus === "failed") setDraftFeedback(d.id, "error", `Render failed: ${d.renderError ?? "unknown error"}`);
-      else if (d.renderStatus === "done") setDraftFeedback(d.id, "ok", `Rendered (demo background — replace with real footage before publishing): ${d.renderMp4 ?? ""}`);
+      else if (d.renderStatus === "done") setDraftFeedback(d.id, "ok", `Rendered (AI voiceover + generated background — replace with real footage before publishing): ${d.renderMp4 ?? ""}`);
     }
   }
   // Niche filter first, then page — same order as Picks.
@@ -563,10 +566,10 @@ async function loadDrafts() {
       b.textContent = "Rendering…";
       try {
         const res = await api(`/api/drafts/${encodeURIComponent(id)}/render`, "POST");
-        if (res.status === "rendering" && !res.error) setDraftFeedback(id, "ok", "Render started in the background (takes ~2x realtime) — refresh in a bit; the draft will show Rendered when done. Demo background — replace with real footage before publishing.");
+        if (res.status === "rendering" && !res.error) setDraftFeedback(id, "ok", "Render started in the background (AI voiceover first, then the video) — refresh in a bit; the draft will show Rendered when done. Generated background — replace with real footage before publishing.");
         else if (res.status === "rendering") setDraftFeedback(id, "error", "Render already in progress for this draft — refresh in a bit.");
         else if (res.error) setDraftFeedback(id, "error", `Render failed: ${res.error}`);
-        else setDraftFeedback(id, "ok", `Rendered (demo background — replace with real footage before publishing): ${res.mp4}`);
+        else setDraftFeedback(id, "ok", `Rendered (AI voiceover + generated background — replace with real footage before publishing): ${res.mp4}`);
       } catch (err) {
         setDraftFeedback(id, "error", `Couldn't reach the server (${err.message}) — nothing changed. Try again.`);
       }

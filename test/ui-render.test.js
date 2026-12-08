@@ -261,8 +261,13 @@ test("an open preview shows the real video player and the caption style editor",
     renderStatus: "done",
     renderMp4: "data/renders/draft-@financewala:salary.mp4",
     renderSrt: "data/renders/draft-@financewala:salary.srt",
+    renderVoiceover: "data/renders/draft-@financewala:salary.voiceover.mp3",
+    renderNarration: [
+      { text: "Your salary didn't shrink. Your money did.", start: 0, end: 3.6 },
+      { text: "This is about: Why your salary feels smaller every year.", start: 3.9, end: 8.1 },
+    ],
     captionStyle: {
-      styleId: "karaoke", font: "Arial", size: 13, textColor: "#FFFFFF", activeColor: "#FFE500",
+      styleId: "karaoke", font: "Arial", size: 72, textColor: "#FFFFFF", activeColor: "#FFE500",
       outlineColor: "#000000", border: 4, shadow: 2, background: "none", animation: "highlight",
       position: "bottom", case: "upper", maxWords: 4, pop: 0,
     },
@@ -276,6 +281,9 @@ test("an open preview shows the real video player and the caption style editor",
   const html = get("drafts");
   assert.match(html, /<video controls[^>]*src="\/renders\/draft-%40financewala%3Asalary\.mp4"/);
   assert.match(html, /Download captions \(\.srt\)/);
+  assert.match(html, /Download voiceover \(\.mp3\)/);
+  assert.match(html, /Voiceover \(AI, en-IN\) says:/);
+  assert.match(html, /Your salary didn.t shrink/);
   assert.match(html, /Caption style: Karaoke/);
   assert.match(html, /Muse suggests:.*Clean/);
   assert.match(html, /Finance reads best plain and trustworthy/);
@@ -358,7 +366,7 @@ test("a finished render replaces the stale 'started' banner with the done messag
   await vm.runInContext("loadDrafts()", ctx);
   const html = get("drafts");
   assert.doesNotMatch(html, /Render started in the background/);
-  assert.match(html, /Rendered \(demo background/);
+  assert.match(html, /Rendered \(AI voiceover \+ generated background/);
   // The done line now links the video file instead of printing the
   // path as plain text (render check in the user's Chrome, 2026-12-08).
   assert.match(html, /Render: done — <a href="\/renders\/draft-%40financewala%3Asalary\.mp4" target="_blank" rel="noopener">Open video<\/a> \(data\/renders\/draft-@financewala:salary\.mp4\)/);

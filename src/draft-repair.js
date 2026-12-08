@@ -75,14 +75,16 @@ function quotedInNote(note) {
 //       page (see src/niches.js) — drafts made before niches
 //       existed would otherwise file under "general" forever even
 //       when their page is plainly a finance page.
-// Returns { draftsRepaired, sourcesRepaired, nichesRepaired,
-// phantomRemoved, notesMoved, notesDropped, brainsChanged } so the
+// Returns { draftsRepaired, sourcesRepaired, viewsRepaired,
+// nichesRepaired, phantomRemoved, notesMoved, notesDropped,
+// brainsChanged } so the
 // caller can log it. The caller owns saving state and brains when
 // anything changed.
 export function repairPageHygiene(state, brains) {
   const picksById = new Map((state?.picks ?? []).map((p) => [p.id, p]));
   const draftsRepaired = [];
   const sourcesRepaired = [];
+  const viewsRepaired = [];
   const nichesRepaired = [];
   for (const draft of state?.drafts ?? []) {
     if (!draft) continue;
@@ -104,6 +106,14 @@ export function repairPageHygiene(state, brains) {
     if (!draft.source && pick?.source) {
       draft.source = pick.source;
       sourcesRepaired.push({ id: draft.id, source: pick.source });
+    }
+    // Same repair for the views: drafts made before the voiceover
+    // existed never stored them, and the narration's number line
+    // ("52,000 views, 5.2 times the usual") needs them. Backfill
+    // from the pick — the draft's own score is already there.
+    if (draft.views == null && pick?.views != null) {
+      draft.views = pick.views;
+      viewsRepaired.push({ id: draft.id, views: pick.views });
     }
     // Same repair for the niche: a legacy draft predates niches, so
     // backfill it from its (now repaired) page. A page that is not
@@ -167,7 +177,7 @@ export function repairPageHygiene(state, brains) {
     }
   }
 
-  return { draftsRepaired, sourcesRepaired, nichesRepaired, phantomRemoved, notesMoved, notesDropped, brainsChanged };
+  return { draftsRepaired, sourcesRepaired, viewsRepaired, nichesRepaired, phantomRemoved, notesMoved, notesDropped, brainsChanged };
 }
 
 // A draft needs repair when it is missing anything the quality

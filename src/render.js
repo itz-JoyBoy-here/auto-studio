@@ -1,28 +1,32 @@
 #!/usr/bin/env node
-// Caption-burning render step — turns a draft's caption plan into a
-// real 1080x1920 MP4 with the captions burned in (FFmpeg subtitles
-// filter). Zero dependencies: shells out to the system `ffmpeg` binary.
+// Caption-burning render step — turns a draft into a real
+// 1080x1920 MP4: AI voiceover narrating the draft (src/voiceover.js,
+// gTTS), captions burned in and timed to the real audio
+// (src/ass-captions.js), on a living generated background.
 //
-// HONEST LIMIT — DEMO BACKGROUND: this project has no real source
-// footage (fixture data only), so the video track is a generated
-// FFmpeg lavfi gradient with a slow pan — NOT real content. The
-// captions and timing are the draft's real ones; the picture behind
-// them is a placeholder. Replace the background with real footage
-// before publishing anything rendered here.
+// HONEST LIMIT — GENERATED PICTURE: this project has no real source
+// footage (fixture data only), so the picture is a generated FFmpeg
+// gradient with a slow pan, hue drift, a per-line scene bar and a
+// progress bar — NOT real content. The AUDIO is real (AI voiceover
+// of the draft's own words) and the caption timings are the
+// voiceover's measured line spans. Replace the background with real
+// footage before publishing anything rendered here.
 //
 // Usage: node src/render.js <draft-id>
-//   Writes data/renders/<draft-id>.mp4 and data/renders/<draft-id>.srt
-//   (both git-ignored). Exits non-zero with a clear message when the
-//   draft id is missing/unknown, ffmpeg is missing, or ffmpeg fails.
+//   Writes data/renders/<draft-id>.mp4, .srt, .ass and
+//   .voiceover.mp3 (all git-ignored). Exits non-zero with a clear
+//   message when the draft id is missing/unknown, ffmpeg is missing,
+//   gTTS is missing, or ffmpeg fails.
 import { spawn, spawnSync } from "node:child_process";
-import { writeFileSync, mkdirSync, existsSync, rmSync, mkdtempSync } from "node:fs";
+import { writeFileSync, mkdirSync, existsSync, rmSync, mkdtempSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadState } from "./store.js";
-import { buildCaptionPlan, srtTime } from "./captions.js";
+import { srtTime, planFromTimedLines } from "./captions.js";
 import { resolveCaptionStyle } from "./caption-styles.js";
 import { buildAss } from "./ass-captions.js";
+import { buildVoiceover } from "./voiceover.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 export const rendersDir = join(root, "data", "renders");
@@ -33,10 +37,12 @@ export const rendersDir = join(root, "data", "renders");
 // (src/caption-styles.js + src/ass-captions.js) and burns THAT — so
 // a style change re-renders with new colours, size, position and
 // word-highlight animation. The .srt export is still written
-// alongside for download. NOTE on the numbers: libass scales ASS
-// sizes by video_height / 288, so on a 1920-tall frame FontSize 11
-// renders at ~70px. FontSize 44 was tried first and filled the
-// whole frame — do not "fix" these small numbers upwards.
+// alongside for download. NOTE on the numbers (measured
+// 2026-12-08, do not "fix" from theory): FontSize N renders about
+// N x 0.82 px tall on a 1080x1920 frame — 72 is ~59px, readable;
+// 11 was ~9px, tiny. libass does NOT scale by video_height / 288
+// here, whatever the ASS spec suggests. Preset sizes live in
+// src/caption-styles.js.
 
 // Gradient for the demo background (dark teal, generated at 1440x2560
 // so the slow crop-pan below has room to move without showing edges).
@@ -69,21 +75,55 @@ export function escapeSubtitlesPath(path) {
   return "'" + path.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/:/g, "\\:") + "'";
 }
 
-// The video filter chain: slow pan across the oversized demo gradient,
-// then burn the captions in from the .ass file (style embedded in it).
-export function videoFilter(subsPath) {
-  return (
-    "crop=1080:1920:x='(in_w-out_w)*(0.5+0.5*sin(t/8))':y='(in_h-out_h)*(0.5+0.5*cos(t/11))'," +
-    `subtitles=${escapeSubtitlesPath(subsPath)}`
-  );
+// The video filter chain: slow pan across the oversized gradient,
+// gentle hue drift so the picture is alive rather than a still,
+// one coloured scene bar per narration line (top edge, only while
+// that line is spoken), a progress bar along the bottom edge, then
+// the captions burned in from the .ass file (style embedded in it).
+// Bars are drawbox filters with enable=between(t,...) — cheap, no
+// extra inputs. Colours are hex without '#', as drawbox wants them.
+export function videoFilter(subsPath, { bars = [], totalS = 30 } = {}) {
+  const total = Math.max(1, Number(totalS) || 30);
+  const parts = [
+    "crop=1080:1920:x='(in_w-out_w)*(0.5+0.5*sin(t/8))':y='(in_h-out_h)*(0.5+0.5*cos(t/11))'",
+    "hue=h='18*sin(t/14)'",
+  ];
+  for (const bar of bars) {
+    parts.push(
+      `drawbox=x=0:y=0:w=1080:h=14:color=${bar.color}:t=fill:enable='between(t,${bar.start},${bar.end})'`,
+    );
+  }
+  parts.push(`drawbox=x=0:y=1906:w='1080*t/${total}':h=8:color=EFFF43:t=fill`);
+  parts.push(`subtitles=${escapeSubtitlesPath(subsPath)}`);
+  return parts.join(",");
+}
+
+// Scene-bar colours, one per narration line, cycling per niche.
+// The palette is the niche's identity in the picture: finance is
+// teal/lime, tech is violet/sky, fitness is orange/pink.
+export const SCENE_PALETTES = {
+  finance: ["2DD4BF", "A3E635", "38BDF8", "FACC15"],
+  tech: ["A78BFA", "38BDF8", "EFFF43", "F472B6"],
+  fitness: ["FB923C", "F472B6", "FACC15", "2DD4BF"],
+  general: ["EFFF43", "38BDF8", "A78BFA", "FB923C"],
+};
+
+export function sceneBars(lines, niche) {
+  const palette = SCENE_PALETTES[niche] ?? SCENE_PALETTES.general;
+  return (Array.isArray(lines) ? lines : []).map((line, i) => ({
+    start: line.start,
+    end: line.end,
+    color: palette[i % palette.length],
+  }));
 }
 
 // Full ffmpeg argument list for the render (background image in,
-// captioned 1080x1920 MP4 out). Pure function of its inputs so tests
-// can check the command without running ffmpeg.
-export function buildFfmpegArgs({ durationS, subsPath, bgPath, outPath }) {
+// voiceover audio in, captioned 1080x1920 MP4 with audio out).
+// Pure function of its inputs so tests can check the command
+// without running ffmpeg.
+export function buildFfmpegArgs({ durationS, subsPath, bgPath, audioPath, outPath, bars = [] }) {
   const duration = Math.max(1, Number(durationS) || 30);
-  return [
+  const args = [
     "-y",
     "-v",
     "error",
@@ -91,11 +131,13 @@ export function buildFfmpegArgs({ durationS, subsPath, bgPath, outPath }) {
     "1",
     "-i",
     bgPath,
+  ];
+  if (audioPath) args.push("-i", audioPath);
+  args.push(
     "-t",
     String(duration),
     "-vf",
-    videoFilter(subsPath),
-    "-an",
+    videoFilter(subsPath, { bars, totalS: duration }),
     "-c:v",
     "libx264",
     "-pix_fmt",
@@ -106,8 +148,11 @@ export function buildFfmpegArgs({ durationS, subsPath, bgPath, outPath }) {
     "30",
     "-movflags",
     "+faststart",
-    outPath,
-  ];
+  );
+  if (audioPath) args.push("-c:a", "aac", "-b:a", "128k");
+  else args.push("-an");
+  args.push(outPath);
+  return args;
 }
 
 // Arguments for the one-frame demo-background gradient image.
@@ -160,12 +205,16 @@ function runFfmpeg(args, ffmpegBin = "ffmpeg") {
   });
 }
 
-// Render one draft. Returns { mp4, srt, ass, durationS, styleId }
-// (absolute paths). The .ass file carries the draft's resolved
-// caption style (colours, size, position, word-highlight animation)
-// and is what gets burned in; the .srt is the plain-text export.
-// Throws with a clear message on any failure; never leaves a
-// partial .mp4 behind (a failed encode is deleted).
+// Render one draft. Returns { mp4, srt, ass, voiceover, durationS,
+// styleId, narration } (absolute paths). The voiceover is built
+// FIRST: its measured line spans set the video's duration and the
+// caption plan, so captions and audio always agree. The .ass file
+// carries the draft's resolved caption style and is what gets
+// burned in; the .srt is the plain-text export; the voiceover MP3
+// is copied next to them for download. Throws with a clear message
+// on any failure; never leaves a partial .mp4 behind (a failed
+// encode is deleted). A missing gTTS install fails here with
+// install steps — a silent video is not a fallback.
 export async function renderDraft(draft, { outDir = rendersDir, ffmpeg = "ffmpeg" } = {}) {
   if (!draft || typeof draft.id !== "string" || !draft.id) {
     throw new Error("renderDraft needs a draft with an id");
@@ -173,35 +222,50 @@ export async function renderDraft(draft, { outDir = rendersDir, ffmpeg = "ffmpeg
   if (!ffmpegAvailable(ffmpeg)) {
     throw new Error(ffmpegMissingMessage(ffmpeg));
   }
-  const durationS = Math.max(1, Number(draft.durationS) || 30);
-  const plan = draft.captions?.lines?.length || draft.captions?.srt
-    ? draft.captions
-    : buildCaptionPlan({ hook: draft.hook ?? "", text: draft.script ?? "" }, durationS);
-  const srtText = srtFromPlan(plan);
-  const style = resolveCaptionStyle(draft);
-  const assText = buildAss(plan, style);
-
   mkdirSync(outDir, { recursive: true });
   const srtPath = join(outDir, `${draft.id}.srt`);
   const assPath = join(outDir, `${draft.id}.ass`);
   const outPath = join(outDir, `${draft.id}.mp4`);
-  writeFileSync(srtPath, srtText);
-  writeFileSync(assPath, assText);
+  const voOutPath = join(outDir, `${draft.id}.voiceover.mp3`);
 
-  // Demo background only — see the header comment. Generated into a
-  // temp dir and deleted after the render; it is not the content.
+  // Voiceover first — its audio sets the timing for everything.
+  // The temp dir holds the per-line MP3s and the background image;
+  // it is deleted after the render, so the voiceover is copied out
+  // before that.
   const workDir = mkdtempSync(join(tmpdir(), "picks-studio-render-"));
-  const bgPath = join(workDir, "bg.png");
   try {
+    const voiceover = await buildVoiceover(draft, workDir, { ffmpeg });
+    const plan = planFromTimedLines(voiceover.lines);
+    if (!plan.lines.length) throw new Error("voiceover produced no caption lines");
+    const durationS = voiceover.totalS;
+    const srtText = srtFromPlan(plan);
+    const style = resolveCaptionStyle(draft);
+    const assText = buildAss(plan, style);
+    writeFileSync(srtPath, srtText);
+    writeFileSync(assPath, assText);
+    copyFileSync(voiceover.mp3, voOutPath);
+
+    // Generated background only — see the header comment.
+    const bgPath = join(workDir, "bg.png");
     await runFfmpeg(buildBackgroundArgs(bgPath), ffmpeg);
-    await runFfmpeg(buildFfmpegArgs({ durationS, subsPath: assPath, bgPath, outPath }), ffmpeg);
+    await runFfmpeg(
+      buildFfmpegArgs({
+        durationS,
+        subsPath: assPath,
+        bgPath,
+        audioPath: voiceover.mp3,
+        outPath,
+        bars: sceneBars(voiceover.lines, draft.niche),
+      }),
+      ffmpeg,
+    );
+    return { mp4: outPath, srt: srtPath, ass: assPath, voiceover: voOutPath, durationS, styleId: style.styleId, narration: voiceover.lines };
   } catch (err) {
     if (existsSync(outPath)) rmSync(outPath, { force: true });
     throw err;
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
-  return { mp4: outPath, srt: srtPath, ass: assPath, durationS, styleId: style.styleId };
 }
 
 export function findDraft(state, id) {
@@ -223,14 +287,15 @@ async function main(argv) {
     process.exitCode = 1;
     return;
   }
-  console.log(`Rendering "${draft.title}" (${draft.durationS}s, ${draft.captions?.lines?.length ?? 0} caption lines)…`);
-  console.log("Demo background — generated gradient, NOT real footage. Replace with real footage before publishing.");
+  console.log(`Rendering "${draft.title}" — AI voiceover first, then the video…`);
+  console.log("Generated background — gradient, NOT real footage. Replace with real footage before publishing.");
   try {
-    const { mp4, srt, ass, durationS, styleId } = await renderDraft(draft);
-    console.log(`Done: ${durationS}s, 1080x1920, captions burned in (style: ${styleId}).`);
+    const { mp4, srt, ass, voiceover, durationS, styleId, narration } = await renderDraft(draft);
+    console.log(`Done: ${durationS}s, 1080x1920, captions burned in (style: ${styleId}), AI voiceover (${narration.length} lines).`);
     console.log(`  video: ${mp4}`);
     console.log(`  captions: ${srt}`);
     console.log(`  styled captions: ${ass}`);
+    console.log(`  voiceover: ${voiceover}`);
   } catch (err) {
     console.error(`render failed: ${err.message}`);
     process.exitCode = 1;

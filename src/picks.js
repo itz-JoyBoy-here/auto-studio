@@ -91,6 +91,7 @@ export async function runDailyPick(state, cfg, brains = loadBrains()) {
       durationS: pick.durationS,
       hook: pick.hook,
       score: pick.score,
+      views: pick.views,
       script: script.text,
       beats: script.beats,
       style: script.style,

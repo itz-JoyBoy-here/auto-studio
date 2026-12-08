@@ -19,7 +19,7 @@ test("seven presets exist, each with the fields the render needs", () => {
     const s = CAPTION_STYLES[id];
     assert.equal(typeof s.label, "string");
     assert.equal(typeof s.font, "string");
-    assert.ok(s.size >= 8 && s.size <= 20, `${id} size in range`);
+    assert.ok(s.size >= 32 && s.size <= 120, `${id} size in range`);
     assert.match(s.textColor, /^#[0-9A-F]{6}$/);
     assert.match(s.activeColor, /^#[0-9A-F]{6}$/);
     assert.match(s.outlineColor, /^#[0-9A-F]{6}$/);
@@ -49,7 +49,7 @@ test("assColor converts #RRGGBB to ASS &H00BBGGRR&", () => {
 test("validateCaptionStyle allow-lists everything, falls back per field", () => {
   const v = validateCaptionStyle({
     styleId: "neon",
-    size: 99,
+    size: 200,
     textColor: "#zzzzzz",
     activeColor: "#FF45A8",
     animation: "explode",
@@ -59,7 +59,7 @@ test("validateCaptionStyle allow-lists everything, falls back per field", () => 
     font: "Arial; rm -rf /",
   });
   assert.equal(v.styleId, "neon");
-  assert.equal(v.size, 20, "size clamped to the max");
+  assert.equal(v.size, 120, "size clamped to the max");
   assert.equal(v.textColor, "#EFFF43", "bad hex falls back to the preset");
   assert.equal(v.activeColor, "#FF45A8", "good hex kept");
   assert.equal(v.animation, "highlight", "unknown animation falls back to the preset");
@@ -76,9 +76,9 @@ test("validateCaptionStyle with no input resolves Clean; unknown id falls back",
 });
 
 test("resolveCaptionStyle uses the draft's stored style", () => {
-  const resolved = resolveCaptionStyle({ captionStyle: { styleId: "karaoke", size: 15 } });
+  const resolved = resolveCaptionStyle({ captionStyle: { styleId: "karaoke", size: 72 } });
   assert.equal(resolved.styleId, "karaoke");
-  assert.equal(resolved.size, 15);
+  assert.equal(resolved.size, 72);
   assert.equal(resolved.activeColor, "#FFE500", "other fields stay the preset's");
 });
 
@@ -87,6 +87,6 @@ test("captionStyleList exposes every preset for the editor", () => {
   assert.equal(list.length, 7);
   const neon = list.find((s) => s.id === "neon");
   assert.equal(neon.label, "Neon");
-  assert.equal(neon.size, 11);
+  assert.equal(neon.size, 72);
   assert.equal(neon.animation, "highlight");
 });

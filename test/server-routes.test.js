@@ -80,13 +80,13 @@ test("PATCH /api/drafts/:id/caption-style stores a validated style (live server)
     {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ styleId: "neon", size: 99, textColor: "#zzzzzz" }),
+      body: JSON.stringify({ styleId: "neon", size: 200, textColor: "#zzzzzz" }),
     },
   );
   assert.equal(patch.status, 200, "PATCH must answer, not hang");
   const patched = await patch.json();
   assert.equal(patched.captionStyle.styleId, "neon");
-  assert.equal(patched.captionStyle.size, 20, "size clamped to the 8–20 range");
+  assert.equal(patched.captionStyle.size, 120, "size clamped to the 32–120 range");
   assert.equal(patched.captionStyle.textColor, "#EFFF43", "bad colour falls back to the preset");
 
   // Stored on the draft, with a history entry — the route must not

@@ -21,11 +21,14 @@ boundary that Katran does not publicly document how it maps picks to
 channels, so this mapping is our design on SoloDac's public one-page-one-
 niche model.
 
-**Preview + caption styles:** every draft card has **Preview video** —
+**Preview + caption styles + AI voiceover:** every draft card has **Preview video** —
 the real rendered MP4 in a player, checkable before approving it for
 a scheduled post — with a caption-style editor underneath (7 presets
 like Karaoke and Neon, plus font, size, colours, position, animation
-and words per caption; Muse suggests a style per niche). The design
+and words per caption; Muse suggests a style per niche). The render
+narrates the draft with an AI voice (gTTS, Indian English) and times
+the captions to the real audio, on a living generated background
+(slow pan, hue drift, per-line scene bars, progress bar). The design
 is adapted from [NeonClipping](https://github.com/iamajmeena/neonclipping)
 — see `docs/NEON_EVIDENCE.md` for what was observed and what was not
 adopted — and `docs/VIDEO_FROM_SCRIPT.md` for how a script becomes a

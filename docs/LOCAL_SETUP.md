@@ -48,6 +48,35 @@ command is still "not recognized" on Windows, the terminal was opened
 before the `PATH` change — close it and open a new one. Rendering
 does not work until this command works.
 
+## AI voiceover (gTTS)
+
+Every render now narrates the draft with an AI voice, so the video
+has audio. The voice is gTTS (Google text-to-speech, Indian
+English, free, no API key). It needs Python and the `gtts`
+package **on the machine running the server**, plus internet (it
+synthesises through Google's TTS endpoint). If it is missing,
+Render fails with a message that says so plainly and points back
+here — it never renders a silent video as a fallback.
+
+```powershell
+# Python first, if `python --version` says it is not recognised:
+winget install Python.Python.3.12
+# Close and reopen the terminal, then:
+pip install gtts
+```
+
+**Verify (any machine):**
+
+```bash
+python -c "import gtts"
+```
+
+No output means it worked. (On Linux/macOS the command is usually
+`python3` and `pip3`.) Edge-tts / Microsoft neural voices were
+NOT wired in: they could not be verified from the build machine,
+and an unverified voice engine is worse than a verified one — see
+`src/voiceover.js`.
+
 ## Start it
 
 ```bash

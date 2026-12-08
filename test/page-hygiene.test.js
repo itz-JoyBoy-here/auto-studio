@@ -191,6 +191,26 @@ test("repairPageHygiene: assigns pages from pick, style and id, fixes style.page
   );
 });
 
+test("repairPageHygiene: backfills views from the pick, so the voiceover's number line works", () => {
+  const state = freshState({
+    picks: [{ id: "@financewala:salary", page: "@financewala", score: 5.2, views: 52000, source: "fixture" }],
+    drafts: [
+      { id: "draft-@financewala:salary", pickId: "@financewala:salary", page: "@financewala", score: 5.2, status: "waiting" },
+      { id: "draft-@financewala:other", pickId: "@financewala:salary", page: "@financewala", score: 5.2, views: 1000, status: "waiting" },
+    ],
+  });
+  const result = repairPageHygiene(state, defaultBrains());
+  assert.equal(state.drafts[0].views, 52000, "views backfilled from the pick");
+  assert.equal(state.drafts[1].views, 1000, "a draft that already has views is left alone");
+  assert.deepEqual(
+    result.viewsRepaired.map((r) => `${r.id} → ${r.views}`),
+    ["draft-@financewala:salary → 52000"],
+  );
+  // Idempotent: a second run finds nothing to backfill.
+  const second = repairPageHygiene(state, defaultBrains());
+  assert.deepEqual(second.viewsRepaired, []);
+});
+
 test("repairPageHygiene: drops the phantom brain — duplicates dropped, unique notes moved to their real page", () => {
   const duplicateNote = "Approved 2026-12-08: hook 'Five minutes of maths, years of difference.' worked (3.3x), Explainer format.";
   const uniqueNote = "Approved 2026-12-07: hook 'Three traps, one card.' worked (4.1x), List format.";
@@ -251,7 +271,7 @@ test("repairPageHygiene is idempotent", () => {
   assert.equal(first.draftsRepaired.length, 1);
   assert.equal(first.phantomRemoved, true);
   const second = repairPageHygiene(state, brains);
-  assert.deepEqual(second, { draftsRepaired: [], sourcesRepaired: [], nichesRepaired: [], phantomRemoved: false, notesMoved: 0, notesDropped: 0, brainsChanged: false });
+  assert.deepEqual(second, { draftsRepaired: [], sourcesRepaired: [], viewsRepaired: [], nichesRepaired: [], phantomRemoved: false, notesMoved: 0, notesDropped: 0, brainsChanged: false });
 });
 
 test("regenerateDraft resolves a page-less draft's page from its pick instead of a blank style.page", () => {

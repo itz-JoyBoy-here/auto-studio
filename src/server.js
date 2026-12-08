@@ -254,6 +254,8 @@ async function handleRequest(req, res, url) {
     delete draft.renderMp4;
     delete draft.renderSrt;
     delete draft.renderAss;
+    delete draft.renderVoiceover;
+    delete draft.renderNarration;
     delete draft.renderedAt;
     delete draft.renderError;
     addHistory(draft, "caption-style", `Caption style set to ${style.styleId} (re-render to preview it).`);
@@ -294,9 +296,11 @@ async function handleRequest(req, res, url) {
             d.renderMp4 = result.mp4;
             d.renderSrt = result.srt;
             d.renderAss = result.ass;
+            d.renderVoiceover = result.voiceover;
+            d.renderNarration = result.narration;
             d.renderedAt = new Date().toISOString();
             delete d.renderError;
-            addHistory(d, "rendered", `Rendered to ${result.mp4} (1080x1920, style: ${result.styleId}, demo background).`);
+            addHistory(d, "rendered", `Rendered to ${result.mp4} (1080x1920, ${result.durationS}s, style: ${result.styleId}, AI voiceover, generated background).`);
             saveState(s);
           }
           console.log(`render done: ${draftId} → ${result.mp4}`);
@@ -320,7 +324,7 @@ async function handleRequest(req, res, url) {
       status: "rendering",
       draftId,
       demoBackground: true,
-      note: "Render started in the background — check GET /api/drafts for renderStatus. Demo background — replace with real footage before publishing.",
+      note: "Render started in the background — AI voiceover first, then the video. Check GET /api/drafts for renderStatus. Generated background — replace with real footage before publishing.",
     });
   }
   if (url.pathname === "/api/autopilot/toggle" && req.method === "POST") {
@@ -453,18 +457,19 @@ async function handleRequest(req, res, url) {
   // --- Rendered videos ---
   // A finished render's file is linked from its draft card, so the
   // user can open the video straight from the app instead of copying
-  // a path into a player. Only .mp4/.srt/.ass files directly inside
-  // data/renders are served; the name is allow-listed so a crafted
-  // path (../, absolute, other extensions) can never escape that
-  // directory. Renders are the user's own draft output, and the app
-  // only ever runs on localhost.
+  // a path into a player. Only .mp4/.srt/.ass/.mp3 files directly
+  // inside data/renders are served; the name is allow-listed so a
+  // crafted path (../, absolute, other extensions) can never escape
+  // that directory. Renders are the user's own draft output, and the
+  // app only ever runs on localhost.
   const renderFileMatch = url.pathname.match(/^\/renders\/([^/]+)$/);
   if (renderFileMatch && req.method === "GET") {
     const name = decodeURIComponent(renderFileMatch[1]);
-    if (!/^[A-Za-z0-9.@_:-]+\.(mp4|srt|ass)$/.test(name)) return send(res, 404, "Not found", "text/plain");
+    if (!/^[A-Za-z0-9.@_:-]+\.(mp4|srt|ass|mp3)$/.test(name)) return send(res, 404, "Not found", "text/plain");
     const filePath = join(rendersDir, name);
     if (!filePath.startsWith(rendersDir) || !existsSync(filePath)) return send(res, 404, "Not found", "text/plain");
-    return send(res, 200, readFileSync(filePath), name.endsWith(".mp4") ? "video/mp4" : "text/plain");
+    const type = name.endsWith(".mp4") ? "video/mp4" : name.endsWith(".mp3") ? "audio/mpeg" : "text/plain";
+    return send(res, 200, readFileSync(filePath), type);
   }
 
   // --- Static files ---
