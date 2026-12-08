@@ -3,3 +3,4 @@ data/state.json
 data/picks-*.json
 .env
 .DS_Store
+data/brains.json

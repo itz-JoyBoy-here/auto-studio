@@ -7,8 +7,16 @@ import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 import { loadState, saveState } from "./store.js";
+import { loadBrains } from "./brain.js";
 import { runDailyPick } from "./picks.js";
-import { recordDecision, toggleAutopilot, canUnlockAutopilot } from "./autopilot.js";
+import {
+  recordDecision,
+  toggleAutopilot,
+  canUnlockAutopilot,
+  applyDraftDecision,
+  approveNextAtPostingTime,
+  nextPostingTime,
+} from "./autopilot.js";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(root, "..", "public");
@@ -32,8 +40,12 @@ const server = createServer(async (req, res) => {
       autopilotUnlocked: canUnlockAutopilot(state, config.autopilotUnlockStreak),
       autopilot: state.autopilot,
       postingTimes: config.postingTimes,
+      nextPostingTime: nextPostingTime(new Date(), config.postingTimes),
       lastRunAt: state.lastRunAt,
     });
+  }
+  if (url.pathname === "/api/brains" && req.method === "GET") {
+    return send(res, 200, loadBrains());
   }
   if (url.pathname === "/api/picks" && req.method === "GET") {
     return send(res, 200, { picks: state.picks, example: true });
@@ -46,14 +58,18 @@ const server = createServer(async (req, res) => {
   if (url.pathname === "/api/drafts" && req.method === "GET") {
     return send(res, 200, { drafts: state.drafts });
   }
-  const draftMatch = url.pathname.match(/^\/api\/drafts\/(.+)\/(approve|reject)$/);
+  // Three distinct outcomes (Katran: post it now, approve it for your
+  // posting time, or reject it). Existing approve/reject routes keep
+  // working exactly as before; post-now is the new one. Approve and
+  // post-now both count as approvals for the streak.
+  const draftMatch = url.pathname.match(/^\/api\/drafts\/(.+)\/(approve|post-now|reject)$/);
   if (draftMatch && req.method === "POST") {
     const [, id, action] = draftMatch;
     const draft = state.drafts.find((d) => d.id === decodeURIComponent(id));
     if (!draft) return send(res, 404, { error: "Draft not found" });
     if (draft.status !== "waiting") return send(res, 400, { error: `Draft already ${draft.status}` });
-    draft.status = action === "approve" ? "approved" : "rejected";
-    recordDecision(state, action === "approve");
+    applyDraftDecision(draft, action, config.postingTimes);
+    recordDecision(state, action !== "reject");
     saveState(state);
     return send(res, 200, { draft, approvalsInRow: state.approvalsInRow });
   }
@@ -62,6 +78,14 @@ const server = createServer(async (req, res) => {
     if (!result.ok) return send(res, 403, result);
     saveState(state);
     return send(res, 200, result);
+  }
+  // Explicit autopilot step (no scheduler yet): when autopilot is ON,
+  // approve the next waiting draft for the next posting time.
+  if (url.pathname === "/api/autopilot/approve-next" && req.method === "POST") {
+    const result = approveNextAtPostingTime(state, config.postingTimes);
+    if (!result.ok) return send(res, 400, result);
+    saveState(state);
+    return send(res, 200, { ...result, approvalsInRow: state.approvalsInRow });
   }
 
   // --- Static files ---

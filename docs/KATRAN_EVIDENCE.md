@@ -30,5 +30,9 @@ no account, no login and no internal code was accessed.
   Katran-stated number). Katran never publishes its threshold.
 - How Katran reads niche pages (API, scraping, or manual) — not observable
   from the landing page, so v1 uses a fixture collector with example data.
+- **Brains** — "Brains" appeared only as reel evidence on Katran's side,
+  not as website-confirmed copy. Our `src/brain.js` is an independent,
+  data-driven implementation of the described idea (a style profile per
+  page + shared brand guidelines), not a copy of any Katran internals.
 - Any Katran code, API, or internal behaviour — none was accessed. This
   project is an independent implementation of the *described* behaviour.
