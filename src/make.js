@@ -26,6 +26,12 @@ saveState(state);
 console.log(`Muse make — ${result.date}`);
 console.log(`Picked ${result.picked} ideas…`);
 console.log(`Wrote ${result.newDrafts.length} scripts in your style…`);
+if (result.repaired?.length) {
+  console.log(`Regenerated script + caption plan for ${result.repaired.length} stale draft(s):`);
+  for (const r of result.repaired) {
+    console.log(`  - ${r.title} (was missing: ${r.missing.join(", ")}; ${r.captionLines} caption lines)`);
+  }
+}
 console.log(`Sent to your Drafts…`);
 console.log(`Next post ${result.nextPost}. ${result.autopilotNote}`);
 for (const d of result.newDrafts) {

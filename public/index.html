@@ -3,142 +3,175 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>picks-studio — reels for Instagram and YouTube Shorts, on autopilot</title>
+<title>Auto Studio — reels for Instagram and YouTube Shorts, on autopilot</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="topbar">
-  <strong>picks-studio</strong>
+  <a class="wordmark" href="#dashboard" data-view-link="dashboard">Auto&nbsp;Studio</a>
   <span class="tag">Reels &amp; Shorts, on autopilot</span>
+  <nav class="nav" aria-label="Sections">
+    <a href="#dashboard" data-view-link="dashboard" class="nav-link is-active" aria-current="page">Dashboard</a>
+    <a href="#picks" data-view-link="picks" class="nav-link">Picks</a>
+    <a href="#drafts" data-view-link="drafts" class="nav-link">Drafts</a>
+    <a href="#posted" data-view-link="posted" class="nav-link">Posted</a>
+    <a href="#brains" data-view-link="brains" class="nav-link">Brains</a>
+    <a href="#connections" data-view-link="connections" class="nav-link">Connections</a>
+  </nav>
   <span id="autopilot-badge" class="badge">Autopilot off</span>
+  <button id="run-btn" class="primary nav-run">Run picks</button>
 </header>
 
 <main>
-  <section class="hero">
-    <h1>Reels for Instagram and YouTube Shorts, on autopilot</h1>
-    <p class="lede">picks-studio finds ideas that are working in your niche, drafts
-    reels in your style and holds them for your OK — then posts them at your
-    posting times. Start with it asking you first, then hand it over to
-    autopilot.</p>
-    <div class="cta-row">
-      <button id="run-btn" class="primary">Run today's picks</button>
-      <button id="autopilot-btn" class="secondary">Switch on autopilot</button>
-      <button id="approve-next-btn" class="secondary" hidden>Autopilot: approve next due draft</button>
+  <!-- Dashboard -->
+  <section class="view" id="view-dashboard" data-view="dashboard">
+    <div class="hero">
+      <h1>Reels for Instagram and YouTube Shorts, on autopilot</h1>
+      <p class="lede">Auto Studio finds ideas that are working in your niche, drafts
+      reels in your style and holds them for your OK — then posts them at your
+      posting times. Start with it asking you first, then hand it over to
+      autopilot.</p>
+      <div class="cta-row">
+        <button id="autopilot-btn" class="secondary">Switch on autopilot</button>
+        <button id="approve-next-btn" class="secondary" hidden>Autopilot: approve next due draft</button>
+      </div>
+      <p id="status-line" class="muted">Loading status…</p>
     </div>
-    <p id="status-line" class="muted">Loading status…</p>
-  </section>
 
-  <section class="card">
-    <h2>Dashboard <span class="muted">— reel-inspired, counts from this project</span></h2>
-    <p class="muted">Real counts from picks-studio's own state. Per-reel views
-    are example / fixture views, not real analytics. The dashboard is
-    inspired by the creator's Instagram reel — Katran's website does
-    not describe a dashboard.</p>
-    <div id="dashboard"><p class="muted">Loading dashboard…</p></div>
-  </section>
-
-  <section class="card">
-    <h2>Connections <span class="muted">— simulated, no real accounts</span></h2>
-    <p class="muted">Katran: “Open Connections, press Continue with Facebook, and
-    select the Page and the Instagram account when Facebook asks.” Here
-    there is no real OAuth — connections are <strong>simulated</strong>
-    (labelled token, never a real credential) so cross-posting and
-    autopilot can be tried honestly. Pausing a connection pauses
-    autopilot and cross-posts for that platform. Disconnect deletes the
-    token right away.</p>
-    <form id="conn-form" class="inline-form">
-      <select id="conn-platform" aria-label="Platform">
-        <option value="instagram">Instagram</option>
-        <option value="youtube">YouTube</option>
-      </select>
-      <input id="conn-account" type="text" placeholder="Account / Page name" aria-label="Account or Page name">
-      <input id="conn-page" type="text" placeholder="Facebook Page (Instagram only, optional)" aria-label="Facebook Page">
-      <button type="submit" class="primary">Add connection (simulated)</button>
-    </form>
-    <div id="connections"><p class="muted">No connections yet — both platforms post as simulated until one is added and paused.</p></div>
-  </section>
-
-  <section class="card">
-    <h2>Drafts <span class="muted">— waiting for your OK</span></h2>
-    <p class="muted">Ask-first mode: every reel waits here until you approve it.
-    After <strong>10 approvals in a row</strong>, autopilot unlocks.</p>
-    <div id="drafts"><p class="muted">No drafts yet — run today's picks.</p></div>
-  </section>
-
-  <section class="card">
-    <h2>Posted <span class="muted">— simulated cross-posts</span></h2>
-    <p class="muted">Each reel goes to Instagram and YouTube Shorts together — as
-    simulated records here, since nothing is really uploaded yet. A
-    paused platform shows as skipped, not silent.</p>
-    <div id="posted"><p class="muted">Nothing posted yet.</p></div>
-  </section>
-
-  <section class="card">
-    <h2>Data deletion <span class="muted">— your data, your code</span></h2>
-    <p class="muted">Katran: disconnect deletes your access token right away;
-    removing the app on Facebook gives a confirmation code checkable on
-    the data-deletion page; or by email, deleted within 30 days. Here:
-    request a deletion to get a confirmation code, check it, and
-    confirm to delete your stored data (state, brains, connections,
-    renders). Disconnecting a connection above also deletes its token
-    immediately. The email route is a documented process only — this
-    project has no mailbox.</p>
-    <div class="cta-row">
-      <button id="deletion-request-btn" class="secondary">Request data deletion</button>
+    <div class="card">
+      <h2>Dashboard <span class="muted">— reel-inspired, counts from this project</span></h2>
+      <p class="muted">Real counts from Auto Studio's own state. Per-reel views
+      are example / fixture views, not real analytics. The dashboard is
+      inspired by the creator's Instagram reel — Katran's website does
+      not describe a dashboard.</p>
+      <div id="dashboard"><p class="muted">Loading dashboard…</p></div>
     </div>
-    <p id="deletion-request-result" class="muted small"></p>
-    <form id="deletion-check-form" class="inline-form">
-      <input id="deletion-code" type="text" placeholder="Confirmation code (e.g. KAT-ABC123)" aria-label="Confirmation code">
-      <button type="submit" class="secondary">Check request</button>
-      <button id="deletion-confirm-btn" type="button" class="secondary">Confirm deletion</button>
-    </form>
-    <p id="deletion-check-result" class="muted small"></p>
+
+    <div class="card">
+      <h2>A week on autopilot</h2>
+      <p>Two posting times a day, every day. Each reel goes to Instagram and
+      YouTube Shorts together. You only step in when you want to.</p>
+      <table class="week">
+        <thead><tr><th></th><th>Mon</th><th>Tue</th><th>Wed</th><th>Thu</th><th>Fri</th><th>Sat</th><th>Sun</th></tr></thead>
+        <tbody>
+          <tr><td>13:00</td><td>Posted</td><td>Posted</td><td>Posted</td><td>Autopilot</td><td>Autopilot</td><td>Your OK</td><td>Autopilot</td></tr>
+          <tr><td>19:30</td><td>Posted</td><td>Posted</td><td>Autopilot</td><td>Autopilot</td><td>Autopilot</td><td>Autopilot</td><td>Autopilot</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>How it works</h2>
+      <ol class="steps">
+        <li><strong>06:00 — Auto Studio picks ideas.</strong> It looks at what is working in your niche today.</li>
+        <li><strong>06:40 — your draft is ready.</strong> Made in your style, kept in Drafts.</li>
+        <li><strong>Your OK, or autopilot's.</strong> Ask-first: watch the reel, then post it now, approve it for your posting time, or reject it.</li>
+        <li><strong>19:30 — it goes live.</strong> Posted to Instagram and YouTube Shorts together.</li>
+      </ol>
+    </div>
   </section>
 
-  <section class="card">
-    <h2>Brains <span class="muted">— style per page, guidelines for all</span></h2>
-    <p class="muted">Each page has a style profile (tone, formats, hooks that
-    worked). The designer brain holds the shared brand guidelines every
-    draft follows. Edit <code>data/brains.json</code> to teach a page a new style.</p>
-    <div id="brains"><p class="muted">Loading brains…</p></div>
+  <!-- Picks -->
+  <section class="view" id="view-picks" data-view="picks" hidden>
+    <div class="card">
+      <h2>Ideas that are already working</h2>
+      <p>Every day Auto Studio reads the pages in your niche and picks the
+      reels doing far better than usual. It copies the topic and the shape,
+      never the footage, and makes it in your style.</p>
+      <div class="cta-row">
+        <button id="run-btn-picks" class="primary">Run today's picks</button>
+      </div>
+      <h3>Today's picks <span class="muted">— example data</span></h3>
+      <div id="picks"><p class="muted">No picks yet — run today's picks.</p></div>
+      <p class="muted small">The number is how many times its usual views a
+      reel got on the page that posted it. Example ideas, not real pages.</p>
+    </div>
   </section>
 
-  <section class="card">
-    <h2>Ideas that are already working</h2>
-    <p>Every day picks-studio reads the pages in your niche and picks the
-    reels doing far better than usual. It copies the topic and the shape,
-    never the footage, and makes it in your style.</p>
-    <h3>Today's picks <span class="muted">— example data</span></h3>
-    <div id="picks"><p class="muted">No picks yet — run today's picks.</p></div>
-    <p class="muted small">The number is how many times its usual views a
-    reel got on the page that posted it. Example ideas, not real pages.</p>
+  <!-- Drafts -->
+  <section class="view" id="view-drafts" data-view="drafts" hidden>
+    <div class="card">
+      <h2>Drafts <span class="muted">— waiting for your OK</span></h2>
+      <p class="muted">Ask-first mode: every reel waits here until you approve it.
+      After <strong>10 approvals in a row</strong>, autopilot unlocks.</p>
+      <div class="cta-row">
+        <button id="autopilot-btn-drafts" class="secondary">Switch on autopilot</button>
+        <button id="approve-next-btn-drafts" class="secondary" hidden>Autopilot: approve next due draft</button>
+      </div>
+      <div id="drafts"><p class="muted">No drafts yet — run today's picks.</p></div>
+    </div>
   </section>
 
-  <section class="card">
-    <h2>A week on autopilot</h2>
-    <p>Two posting times a day, every day. Each reel goes to Instagram and
-    YouTube Shorts together. You only step in when you want to.</p>
-    <table class="week">
-      <thead><tr><th></th><th>Mon</th><th>Tue</th><th>Wed</th><th>Thu</th><th>Fri</th><th>Sat</th><th>Sun</th></tr></thead>
-      <tbody>
-        <tr><td>13:00</td><td>Posted</td><td>Posted</td><td>Posted</td><td>Autopilot</td><td>Autopilot</td><td>Your OK</td><td>Autopilot</td></tr>
-        <tr><td>19:30</td><td>Posted</td><td>Posted</td><td>Autopilot</td><td>Autopilot</td><td>Autopilot</td><td>Autopilot</td><td>Autopilot</td></tr>
-      </tbody>
-    </table>
+  <!-- Posted -->
+  <section class="view" id="view-posted" data-view="posted" hidden>
+    <div class="card">
+      <h2>Posted <span class="muted">— simulated cross-posts</span></h2>
+      <p class="muted">Each reel goes to Instagram and YouTube Shorts together — as
+      simulated records here, since nothing is really uploaded yet. A
+      paused platform shows as skipped, not silent.</p>
+      <div id="posted"><p class="muted">Nothing posted yet.</p></div>
+    </div>
   </section>
 
-  <section class="card">
-    <h2>How it works</h2>
-    <ol class="steps">
-      <li><strong>06:00 — picks-studio picks ideas.</strong> It looks at what is working in your niche today.</li>
-      <li><strong>06:40 — your draft is ready.</strong> Made in your style, kept in Drafts.</li>
-      <li><strong>Your OK, or autopilot's.</strong> Ask-first: watch the reel, then post it now, approve it for your posting time, or reject it.</li>
-      <li><strong>19:30 — it goes live.</strong> Posted to Instagram and YouTube Shorts together.</li>
-    </ol>
+  <!-- Brains -->
+  <section class="view" id="view-brains" data-view="brains" hidden>
+    <div class="card">
+      <h2>Brains <span class="muted">— style per page, guidelines for all</span></h2>
+      <p class="muted">Each page has a style profile (tone, formats, hooks that
+      worked). The designer brain holds the shared brand guidelines every
+      draft follows. Edit <code>data/brains.json</code> to teach a page a new style.</p>
+      <div id="brains"><p class="muted">Loading brains…</p></div>
+    </div>
+  </section>
+
+  <!-- Connections + Data deletion -->
+  <section class="view" id="view-connections" data-view="connections" hidden>
+    <div class="card">
+      <h2>Connections <span class="muted">— simulated, no real accounts</span></h2>
+      <p class="muted">Katran: “Open Connections, press Continue with Facebook, and
+      select the Page and the Instagram account when Facebook asks.” Here
+      there is no real OAuth — connections are <strong>simulated</strong>
+      (labelled token, never a real credential) so cross-posting and
+      autopilot can be tried honestly. Pausing a connection pauses
+      autopilot and cross-posts for that platform. Disconnect deletes the
+      token right away.</p>
+      <form id="conn-form" class="inline-form">
+        <select id="conn-platform" aria-label="Platform">
+          <option value="instagram">Instagram</option>
+          <option value="youtube">YouTube</option>
+        </select>
+        <input id="conn-account" type="text" placeholder="Account / Page name" aria-label="Account or Page name">
+        <input id="conn-page" type="text" placeholder="Facebook Page (Instagram only, optional)" aria-label="Facebook Page">
+        <button type="submit" class="primary">Add connection (simulated)</button>
+      </form>
+      <div id="connections"><p class="muted">No connections yet — both platforms post as simulated until one is added and paused.</p></div>
+    </div>
+
+    <div class="card">
+      <h2>Data deletion <span class="muted">— your data, your code</span></h2>
+      <p class="muted">Katran: disconnect deletes your access token right away;
+      removing the app on Facebook gives a confirmation code checkable on
+      the data-deletion page; or by email, deleted within 30 days. Here:
+      request a deletion to get a confirmation code, check it, and
+      confirm to delete your stored data (state, brains, connections,
+      renders). Disconnecting a connection above also deletes its token
+      immediately. The email route is a documented process only — this
+      project has no mailbox.</p>
+      <div class="cta-row">
+        <button id="deletion-request-btn" class="secondary">Request data deletion</button>
+      </div>
+      <p id="deletion-request-result" class="muted small"></p>
+      <form id="deletion-check-form" class="inline-form">
+        <input id="deletion-code" type="text" placeholder="Confirmation code (e.g. KAT-ABC123)" aria-label="Confirmation code">
+        <button type="submit" class="secondary">Check request</button>
+        <button id="deletion-confirm-btn" type="button" class="secondary">Confirm deletion</button>
+      </form>
+      <p id="deletion-check-result" class="muted small"></p>
+    </div>
   </section>
 </main>
 
-<footer class="muted small">picks-studio v0.1.0 — example data only. Topics and shapes are borrowed; videos are made fresh.</footer>
+<footer class="muted small">Auto Studio v0.1.0 — example data only. Topics and shapes are borrowed; videos are made fresh.</footer>
 <script src="app.js"></script>
 </body>
 </html>

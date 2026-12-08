@@ -2,9 +2,20 @@
 //
 // This is Muse's editorial logic running in-app: deterministic rules
 // plus small, testable editorial heuristics over the draft's own text.
-// There is NO live Muse API call here and no fake "AI API" — a live
-// Muse API connection is a future step, not present. Every function is
-// pure (same input = same output) so the tests can pin it down.
+// The synchronous functions below (qualityReview, platformCopy,
+// dashboardInsights) are pure (same input = same output) so the tests
+// can pin them down, and they stay the default: every current caller
+// (server, cross-posting, dashboard) keeps working unchanged.
+//
+// LIVE PATH (src/ai-provider.js): when MODEL_API_KEY is set, the async
+// *Live variants (platformCopyLive, dashboardInsightsLive,
+// qualityReviewLive) FIRST try the live Muse API (Meta Model API) and
+// fall back to the deterministic in-app logic on any failure — missing
+// key, timeout, bad reply. Every Live result records which path
+// produced it in `source`: "muse-live" | "muse-in-app". With no key
+// configured, the live path is never attempted and the result is
+// always the in-app one. There is NO fake "AI API" — a live connection
+// exists only when a real key is configured.
 //
 // Zero wording naming Katran's AI platform in this module: Katran's
 // AI runs on its own platform, but this project's AI platform is Muse.
@@ -17,6 +28,8 @@
 //     (cross-posting)
 //   dashboardInsights(dashboard) — the short Muse note on the
 //     dashboard (dashboard)
+
+import { callMuse, withFallback, extractJson } from "./ai-provider.js";
 
 export const BANNED_CLAIMS = ["million", "billion", "guaranteed", "risk-free", "risk free"];
 
@@ -221,4 +234,131 @@ export function dashboardInsights(dashboard) {
     parts.push("No approval streak yet — approve a draft to start one.");
   }
   return parts.join(" ");
+}
+
+// --- Live paths (Meta Model API via src/ai-provider.js) ---
+//
+// Each *Live variant FIRST tries the live Muse API when configured and
+// falls back to the deterministic in-app function above on any failure.
+// The result always carries `source: "muse-live" | "muse-in-app"` so a
+// caller (and the UI) can say honestly which path produced it. The
+// synchronous functions above are NOT changed: they stay the default
+// for every current caller, and the live path is opt-in.
+//
+// qualityReviewLive: the deterministic rules are the hard gate and
+// always win — a live "pass" never overrides a deterministic "fail"
+// (missing hook/script/captions, unverified claim). The live verdict
+// only refines a draft the rules already pass.
+
+const LIVE_SYSTEM = "You are Muse, the editorial AI for a short-form video studio. Reply with JSON only, no other text.";
+
+function hashtagsFrom(parsed, draft) {
+  if (Array.isArray(parsed.hashtags) && parsed.hashtags.length > 0 && parsed.hashtags.every((h) => typeof h === "string" && h.startsWith("#"))) {
+    return parsed.hashtags;
+  }
+  return platformCopy(draft, "instagram").hashtags;
+}
+
+export async function platformCopyLive(draft, platform) {
+  // Same guard as the sync function, before any live attempt.
+  if (platform !== "instagram" && platform !== "youtube") {
+    throw new Error(`Unknown platform for copy: ${platform}`);
+  }
+  const inApp = () => ({ ...platformCopy(draft, platform), source: "muse-in-app" });
+  return withFallback(async () => {
+    const shape =
+      platform === "instagram"
+        ? `{"title": "...", "caption": "...", "hashtags": ["#..."]}`
+        : `{"title": "... (max 100 chars)", "description": "...", "hashtags": ["#...", "#Shorts"]}`;
+    const text = await callMuse([
+      { role: "system", content: LIVE_SYSTEM },
+      {
+        role: "user",
+        content:
+          `Write ${platform === "instagram" ? "an Instagram Reels caption" : "a YouTube Shorts title and description"} for this draft. ` +
+          `Title: ${draft?.title ?? ""}. Hook: ${draft?.hook ?? ""}. Script: ${draft?.script ?? ""}. ` +
+          `Page: ${draft?.page ?? ""}. Style tone: ${draft?.style?.tone ?? ""}. ` +
+          `Do not invent claims, figures, or topics — use only the draft's own words. Reply as JSON: ${shape}`,
+      },
+    ]);
+    const parsed = extractJson(text);
+    const title = typeof parsed.title === "string" && parsed.title.trim() ? parsed.title.trim() : null;
+    if (!title) throw new Error("Live copy returned no title.");
+    const style = draft?.style?.tone ?? "";
+    if (platform === "instagram") {
+      if (typeof parsed.caption !== "string" || !parsed.caption.trim()) throw new Error("Live copy returned no caption.");
+      return { platform, title, caption: parsed.caption.trim(), hashtags: hashtagsFrom(parsed, draft), style, source: "muse-live" };
+    }
+    if (typeof parsed.description !== "string" || !parsed.description.trim()) throw new Error("Live copy returned no description.");
+    return {
+      platform,
+      title: title.length > 100 ? `${title.slice(0, 97)}…` : title,
+      description: parsed.description.trim(),
+      hashtags: hashtagsFrom(parsed, draft),
+      style,
+      source: "muse-live",
+    };
+  }, inApp);
+}
+
+export async function dashboardInsightsLive(dashboard) {
+  const inApp = () => ({ insights: dashboardInsights(dashboard), source: "muse-in-app" });
+  return withFallback(async () => {
+    const text = await callMuse([
+      { role: "system", content: "You are Muse, the editorial AI for a short-form video studio. Reply with one short plain-text note, no JSON, no markdown." },
+      {
+        role: "user",
+        content:
+          `Write a one-paragraph dashboard note from these real numbers only — do not invent figures. ` +
+          `Picks today: ${dashboard?.picksToday ?? 0}. Drafts by status: ${JSON.stringify(dashboard?.draftsByStatus ?? {})}. ` +
+          `Posted cross-posts: ${dashboard?.postedCrossPosts ?? 0}. Approval streak: ${dashboard?.approvalStreak ?? 0} ` +
+          `of ${dashboard?.autopilotUnlockStreak ?? 10} toward the autopilot unlock. Autopilot: ${dashboard?.autopilot ? "on" : "off"}. ` +
+          `Top per-reel scores: ${JSON.stringify((dashboard?.perReelViews ?? []).slice(0, 3))}.`,
+      },
+    ]);
+    const note = text.trim();
+    if (!note) throw new Error("Live insights returned empty text.");
+    return { insights: note, source: "muse-live" };
+  }, inApp);
+}
+
+export async function qualityReviewLive(draft) {
+  const base = qualityReview(draft);
+  const inApp = () => ({ ...base, source: "muse-in-app" });
+  return withFallback(async () => {
+    const text = await callMuse([
+      { role: "system", content: LIVE_SYSTEM },
+      {
+        role: "user",
+        content:
+          `Review this short-form draft for posting. Hook: ${draft?.hook ?? ""}. Script: ${draft?.script ?? ""}. ` +
+          `Title: ${draft?.title ?? ""}. Duration: ${draft?.durationS ?? "?"}s (target 45–60s, but a short source clip is a warning, not a block). ` +
+          `Captions present: ${Array.isArray(draft?.captions?.lines) && draft.captions.lines.length > 0}. ` +
+          `Reply as JSON: {"verdict": "pass" | "needs-work" | "fail", "reasons": ["..."], "warnings": ["..."]}. ` +
+          `Fail only for a missing hook, a hook not in the script, a missing script, missing captions, or an unverified claim word (million, billion, guaranteed, risk-free).`,
+      },
+    ]);
+    const parsed = extractJson(text);
+    if (!["pass", "needs-work", "fail"].includes(parsed.verdict)) throw new Error("Live review returned an unknown verdict.");
+    const reasons = Array.isArray(parsed.reasons) ? parsed.reasons.filter((r) => typeof r === "string") : base.reasons;
+    const warnings = Array.isArray(parsed.warnings) ? parsed.warnings.filter((w) => typeof w === "string") : base.warnings;
+    // Deterministic rules are the hard gate: a live "pass" never
+    // overrides a deterministic "fail", and a live "fail" still blocks.
+    const verdict = base.blocked ? "fail" : parsed.verdict;
+    const blocked = base.blocked || parsed.verdict === "fail";
+    return {
+      ...base,
+      verdict,
+      blocked,
+      reasons: base.blocked ? base.reasons : reasons,
+      warnings: base.blocked ? base.warnings : warnings,
+      verdictLine:
+        verdict === "pass"
+          ? "Pass — hook, script, captions and claims all check out."
+          : verdict === "needs-work"
+            ? `Needs work — postable, but: ${warnings.join(" ")}`
+            : `Fail — not postable: ${(base.blocked ? base.reasons : reasons).join(" ")}`,
+      source: "muse-live",
+    };
+  }, inApp);
 }

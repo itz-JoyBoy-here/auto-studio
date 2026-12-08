@@ -485,6 +485,27 @@ quote (verified by grep). The layer is deterministic and testable:
 Muse's editorial logic running in-app; a live Muse API connection is
 a future step, not present.
 
+**Live provider (added 2026-12-08, `src/ai-provider.js`).** The live
+path is wired but NOT connected: it talks to Meta's **Meta Model API**
+(public API for Meta's models, docs at https://dev.meta.ai/docs/overview
+and https://dev.meta.ai/docs/quickstart — branded "Meta Model API", not
+"Muse API") via the OpenAI-compatible `POST {baseUrl}/v1/chat/completions`
+with model `muse-spark-1.3`, Bearer key from `MODEL_API_KEY`
+(`MUSE_API_BASE_URL` / `MUSE_MODEL` override the base URL and model).
+`GET /api/ai/status` reports the honest status — `configured` and
+`mode: "live"` only when a real key is set, otherwise `mode: "in-app"`.
+`callMuse()` refuses without a key before any network call. Each
+function has an async live variant (`platformCopyLive`,
+`dashboardInsightsLive`, `qualityReviewLive`) that tries the live API
+first and falls back to the deterministic in-app logic on any failure,
+labelling the result `source: "muse-live" | "muse-in-app"`; the
+deterministic quality rules are the hard gate and a live "pass" never
+overrides a deterministic "fail". **Current status: in-app only — no
+`MODEL_API_KEY` exists for this project, so no live Muse API is
+connected.** Endpoint details come from public-docs search snippets
+(direct docs-page fetch was blocked) and are treated as "per public
+docs, to be re-confirmed".
+
 - `platformCopy(draft, platform)` — Muse-adapted copy per platform
   from the draft's own script/hook and the page brain's style:
   Instagram gets a caption (hook first, then title, hashtags from the
@@ -621,3 +642,95 @@ easy / medium / needs-the-user.
   block — see the duration decision above.
 - **Exact pick threshold** — Katran never states one; this project uses 3.0x
   (its own design choice from Katran's examples: 3.8x–5.2x picked, 1.1x skipped).
+
+## Nav bar, restyle, Muse API + bug fixes — 2026-12-08
+
+### Katran nav findings (honest)
+Katran's landing page text contains **no nav bar at all** — no nav links,
+no CTA button text, no header element were captured from
+katran.solodac.com. The page is one long landing page. So there was no real
+Katran nav to copy. The new nav is modelled on Katran's *sections* instead:
+wordmark left, section links centre, primary action right.
+
+### New UI — multi-view, dark, professional
+- Sticky top nav bar (`<nav class="nav">`) with wordmark, links for
+  Dashboard, Picks, Drafts, Posted, Brains, Connections (data deletion
+  lives under Connections), active-nav state, and a "Run picks" action.
+  Clicking a nav item switches views client-side (hash-routed); the page
+  is no longer one long scroll.
+- Dark theme: page `#0b0d10`, cards `#151a1f`, text `#f2f4f6` (~15:1),
+  muted `#a9b2ba` (~8.5:1), single accent warm amber `#f5a524`
+  (primary actions + active nav, ~8:1). Zero dependencies, no framework,
+  no CDN.
+
+### Muse API connection (honest status)
+- A public API **does** exist: Meta's **Meta Model API** (public preview),
+  docs https://dev.meta.ai/docs/overview — base `https://api.meta.ai/v1`,
+  Bearer `MODEL_API_KEY`, `POST /v1/chat/completions`, model
+  `muse-spark-1.3`. It is branded "Meta Model API", not "Muse API".
+- `src/ai-provider.js` wires it: `getProviderStatus()` and `callMuse()`,
+  env vars `MODEL_API_KEY` (required for live), `MUSE_API_BASE_URL`,
+  `MUSE_MODEL`. `GET /api/ai/status` reports the real state.
+- **No live connection exists for this project — no API key exists.**
+  Current status is `mode: "in-app", configured: false`: the deterministic
+  in-app Muse logic runs, every result labelled `muse-in-app`, and the
+  live paths (`platformCopyLive`, `dashboardInsightsLive`,
+  `qualityReviewLive`) are used only when a key is set and the call
+  succeeds, with fallback to in-app logic. To go live, get a key from the
+  Model API dashboard and set `MODEL_API_KEY` before starting the server.
+- API details come from official-docs search snippets (a direct docs-page
+  fetch was blocked); re-confirm on the live docs page before relying on
+  them for production use.
+
+### Bug fixes from the live Chrome test (user's Windows machine, 2026-12-08)
+- **Bug 1 — Approve was a silent no-op; drafts had no script/captions.**
+  Root cause: the API already returned 400 with reasons, but stale drafts
+  from an older make run had no script/captions and the UI never showed
+  script/caption plans nor surfaced errors. Fixed: `src/draft-repair.js`
+  regenerates missing script + captions on boot (and a per-draft
+  Regenerate action); the Drafts view displays each draft's script and
+  caption plan; approve/post-now/reject always show visible feedback
+  (toast/inline error with the exact quality-block reasons). Verified:
+  fresh drafts carry script + captions; a stale state gets repaired on
+  boot; approve on a good draft works.
+- **Bug 2 — Render failed with a contradictory ffmpeg message.**
+  The old message said ffmpeg was not found and in the same breath that
+  "this VM has 8.1.2" — FFmpeg exists on the dev VM, not on the user's
+  Windows machine. Fixed: the error is environment-aware — when ffmpeg is
+  missing it says FFmpeg is not installed *on this machine*, gives Windows
+  install steps (`winget install Gyan.FFmpeg`, plus the ffmpeg.org
+  download + PATH step) and points to `docs/LOCAL_SETUP.md`, which now
+  documents Windows FFmpeg setup. The VM version is mentioned only when
+  actually detected there.
+- Note: the user's live state was mutated by that test (one draft
+  rejected, one failed render event). Nothing was wiped. Reset locally
+  with a fresh state: delete `data/state.json` and restart.
+
+### Verification — features 1–10 (2026-12-08, fresh state, `npm start` only)
+`npm test`: **100 pass, 0 fail** (11 test files). Live checks via curl +
+served UI; render frames inspected by eye.
+
+| # | Feature | Result | Evidence |
+|---|---------|--------|----------|
+| 1 | Approval gate (Drafts) | PASS | Approve/post-now/reject work; quality-block returns reasons and the UI shows them; drafts display script + caption plan |
+| 2 | Autopilot | PASS | Locked at 0/10 (toggle 403); approve-next works when unlocked; no double-fire (scheduler tests) |
+| 3 | Brains | PASS | `GET /api/brains` returns 2 pages + 4 guidelines; draft scripts carry page style |
+| 4 | Caption plans + render | PASS | Render via API: 1080x1920 h264, 34.000s; frames at 2s ("Your salary didn't shrink. Your") and 9s ("Why your salary feels smaller") readable, white on black box |
+| 5 | Muse make | PASS | First boot: "First boot — ran Muse make: 3 new drafts"; `npm run make` prints the Katran-style summary |
+| 6 | Connections | PASS | Add/pause/resume/disconnect via API; disconnect deletes the token immediately |
+| 7 | Cross-posting + Posted | PASS | Post-now creates IG + YT simulated records; Posted list shows them; paused platform skipped |
+| 8 | Dashboard | PASS | Real counts from state; example views labelled example; Muse insight names the 5.2x top pick |
+| 9 | Data deletion | PASS | Request/check work (code `KAT-…`); confirm verified on scratch copy only — live state untouched |
+| 10 | Draft lifecycle | PASS | History events recorded per draft; second post-now on a posted draft returns 400 |
+| — | Nav / restyle | PASS | `/` 200, sticky `<nav>` with 6 view links, dark theme (#0b0d10 / #f2f4f6 / amber #f5a524) |
+| — | Muse AI provider | PASS | `GET /api/ai/status` → `mode: "in-app", configured: false` — honest, no fake "connected" |
+
+### Remaining honest limits
+- No live Muse API connected (no key); in-app Muse logic only.
+- No real OAuth, real posting, real collectors, real footage, real
+  analytics — all simulated and labelled.
+- Scheduler is in-process (only runs while the server runs); render is
+  slow (~2x realtime) and uses the demo gradient background.
+- The live Chrome check on the user's own machine is the parent agent's
+  job — this verification used curl + the served UI on the dev VM, not a
+  live browser.

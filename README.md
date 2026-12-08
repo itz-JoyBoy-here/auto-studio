@@ -109,6 +109,7 @@ src/
   render.js        # burn a draft's caption plan into a real 1080x1920 MP4 (system ffmpeg; demo gradient background, NOT real footage)
   autopilot.js     # approval streak + autopilot gate — pure logic
   muse-ai.js       # Muse AI layer: quality review, per-platform copy, dashboard insights (deterministic, in-app — no live API)
+  ai-provider.js   # live Muse provider (Meta Model API): honest status, chat-completions call, graceful fallback to the in-app logic
   connections.js   # simulated Connections page: add/pause/resume/disconnect (disconnect deletes the token at once)
   crosspost.js     # simulated cross-posting to Instagram + YouTube Shorts; Posted records in state.posted[]
   dashboard.js     # dashboard counts from state + Muse insights (per-reel views are example/fixture, not real analytics)
@@ -157,7 +158,46 @@ Want to add a feature? Examples:
 | `POST` | `/api/data-deletion/confirm` | confirm with `{code}` — deletes stored data (state, brains, connections, renders) |
 | `POST` | `/api/drafts/:id/render` | start a background render of a draft's captions into a real 1080x1920 MP4 — returns 202 `{status:"rendering"}` at once; the draft's `renderStatus` (`rendering`/`done`/`failed`, plus `renderMp4`/`renderSrt`) shows in `GET /api/drafts`. Demo background — replace with real footage |
 | `POST` | `/api/autopilot/toggle` | switch autopilot on/off (locked until 10 in a row) |
+| `GET` | `/api/ai/status` | Muse AI provider status: configured/live vs in-app, base URL, model, last check/error |
 | `POST` | `/api/autopilot/approve-next` | autopilot approves the next waiting draft for the next posting time |
+
+## AI provider (Muse)
+
+The Muse AI layer (`src/muse-ai.js`) runs in-app by default: deterministic
+editorial logic, no live API calls. The live path is wired through
+`src/ai-provider.js`, which talks to Meta's **Meta Model API** (the public
+API for Meta's models — docs at https://dev.meta.ai/docs/overview and
+https://dev.meta.ai/docs/quickstart; branded "Meta Model API", not
+"Muse API"). It uses the OpenAI-compatible endpoint
+`POST {baseUrl}/v1/chat/completions` with model `muse-spark-1.3`.
+
+Env vars (all optional except the key, which enables the live path):
+
+| Var | What it does | Default |
+|---|---|---|
+| `MODEL_API_KEY` | API key from the Model API dashboard — the ONLY thing that enables live calls | unset (in-app mode) |
+| `MUSE_API_BASE_URL` | Base URL override | `https://api.meta.ai/v1` |
+| `MUSE_MODEL` | Model override | `muse-spark-1.3` |
+
+`GET /api/ai/status` reports the honest status: `configured` is true
+only when a non-empty `MODEL_API_KEY` is set, and `mode` is `"live"`
+only then — otherwise `"in-app"`, and no live connection is claimed.
+`callMuse()` refuses without a key before any network call is made.
+Each AI function has an async live variant — `platformCopyLive`,
+`dashboardInsightsLive`, `qualityReviewLive` — that tries the live API
+first and falls back to the deterministic in-app logic on any failure,
+labelling the result `source: "muse-live" | "muse-in-app"`. The
+deterministic rules are the hard gate: a live "pass" never overrides a
+deterministic quality "fail". The synchronous functions and all existing
+callers are unchanged.
+
+**Current status: in-app logic only — no live Muse API is connected.**
+No `MODEL_API_KEY` exists for this project. To go live, get a key from
+the Model API dashboard (per the docs above) and set `MODEL_API_KEY`
+before starting the server; then `GET /api/ai/status` will report
+`configured: true, mode: "live"`. Endpoint details come from the public
+docs and are flagged "to be re-confirmed" — the base URL and model are
+env-configurable so a docs change is a config change, not a code change.
 
 ## Muse make
 

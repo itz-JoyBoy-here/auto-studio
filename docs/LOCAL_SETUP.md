@@ -10,6 +10,44 @@ no API keys, no database.
 - A terminal. That's it — the project has **zero dependencies**, so there
   is nothing to install from the internet.
 
+## FFmpeg for rendering (Windows)
+
+Rendering a draft burns its caption plan into a real 1080x1920 MP4,
+and that needs FFmpeg installed **on the machine running the server**.
+If it is missing, Render fails with a message that says so plainly
+and points back here — it never claims a version exists on some
+other machine.
+
+**Option A — winget (easiest):**
+
+```powershell
+winget install Gyan.FFmpeg
+```
+
+Close and reopen the terminal afterwards, so the new `PATH` entry
+takes effect.
+
+**Option B — manual download:**
+
+1. Download a Windows build from <https://ffmpeg.org/download.html>
+   (e.g. the gyan.dev "ffmpeg-release-essentials.zip").
+2. Unzip it somewhere permanent, e.g. `C:\ffmpeg`.
+3. Add `C:\ffmpeg\bin` to your `PATH`: Start → "Edit the system
+   environment variables" → Environment Variables → `Path` (under
+   your user variables) → New → `C:\ffmpeg\bin` → OK.
+4. Close and reopen the terminal.
+
+**Verify (any machine):**
+
+```bash
+ffmpeg -version
+```
+
+You should see a version line (e.g. `ffmpeg version 8.1.2`). If the
+command is still "not recognized" on Windows, the terminal was opened
+before the `PATH` change — close it and open a new one. Rendering
+does not work until this command works.
+
 ## Start it
 
 ```bash
@@ -80,6 +118,8 @@ needs to change.
 | `npm start` says `Could not read package.json` (Windows) | You ran it one folder too high. `git clone` creates a subfolder named after the repo — run `cd auto-studio` first, then `npm start`. The file lives at `auto-studio\package.json`, not next to it. |
 | PowerShell says `npm.ps1 cannot be loaded because running scripts is disabled` (Windows) | Run this once in that PowerShell window, then retry: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force` |
 | Picks page is empty | Click **Run today's picks** first — nothing is picked until a run happens |
+| Render fails — "FFmpeg is not installed on this machine" | Install FFmpeg on the machine running the server — see "FFmpeg for rendering (Windows)" above (`winget install Gyan.FFmpeg`), then reopen the terminal and check `ffmpeg -version` |
+| A draft shows "No script yet — regenerate" | It was made by an older run, before scripts existed. Click **Regenerate script + captions** on the draft (or restart the server — it repairs stale drafts on boot) |
 | Autopilot button does nothing | It's locked until 10 approvals in a row — that is the design, not a bug |
 | I want real data, not examples | Add a collector — see `src/collectors/index.js` and the README's "Loosely coupled" section |
 

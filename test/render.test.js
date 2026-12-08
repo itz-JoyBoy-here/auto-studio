@@ -12,6 +12,7 @@ import {
   buildFfmpegArgs,
   buildBackgroundArgs,
   ffmpegAvailable,
+  ffmpegMissingMessage,
   renderDraft,
   findDraft,
   usageError,
@@ -100,8 +101,23 @@ test("renderDraft rejects a draft without an id and when ffmpeg is missing", asy
   await assert.rejects(() => renderDraft({}), /needs a draft with an id/);
   await assert.rejects(
     () => renderDraft({ id: "x", script: "hi", durationS: 3 }, { ffmpeg: "ffmpeg-definitely-not-here" }),
-    /ffmpeg not found/,
+    /FFmpeg is not installed on this machine/,
   );
+});
+
+// The missing-ffmpeg error must name THIS machine, give the Windows
+// install steps, and never claim a version exists on some other
+// machine (the old text said "this VM has 8.1.2" to a Windows user
+// without FFmpeg at all).
+test("ffmpegMissingMessage names this machine, gives Windows steps, never mentions a VM", () => {
+  const msg = ffmpegMissingMessage("ffmpeg-definitely-not-here");
+  assert.match(msg, /FFmpeg is not installed on this machine \(ffmpeg-definitely-not-here not found\)/);
+  assert.match(msg, /winget install Gyan\.FFmpeg/);
+  assert.match(msg, /ffmpeg\.org\/download\.html/);
+  assert.match(msg, /ffmpeg -version/);
+  assert.match(msg, /docs\/LOCAL_SETUP\.md/);
+  assert.doesNotMatch(msg, /VM/);
+  assert.doesNotMatch(msg, /8\.1\.2/);
 });
 
 // --- Integration: actually runs ffmpeg on a short synthetic draft ---

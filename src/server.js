@@ -10,6 +10,7 @@ import { loadState, saveState } from "./store.js";
 import { loadBrains } from "./brain.js";
 import { runDailyPick } from "./picks.js";
 import { runMake } from "./make-flow.js";
+import { repairStaleDrafts, regenerateDraft } from "./draft-repair.js";
 import { runSchedulerTick, maybeFirstBootMake } from "./scheduler.js";
 import { renderDraft } from "./render.js";
 import {
@@ -21,6 +22,7 @@ import {
   nextPostingTime,
 } from "./autopilot.js";
 import { qualityReview } from "./muse-ai.js";
+import { getProviderStatus } from "./ai-provider.js";
 import { hasPosted, historyFor, addHistory } from "./lifecycle.js";
 import {
   loadConnections,
@@ -86,6 +88,13 @@ const server = createServer(async (req, res) => {
       lastRunAt: state.lastRunAt,
     });
   }
+  if (url.pathname === "/api/ai/status" && req.method === "GET") {
+    return send(res, 200, {
+      ...getProviderStatus(),
+      livePaths: ["platformCopyLive", "dashboardInsightsLive", "qualityReviewLive"],
+      note: "No live Muse API is connected unless MODEL_API_KEY is set; without it the in-app Muse logic is used and every result is labelled muse-in-app.",
+    });
+  }
   if (url.pathname === "/api/brains" && req.method === "GET") {
     return send(res, 200, loadBrains());
   }
@@ -112,6 +121,24 @@ const server = createServer(async (req, res) => {
     const draft = state.drafts.find((d) => d.id === decodeURIComponent(historyMatch[1]));
     if (!draft) return send(res, 404, { error: "Draft not found" });
     return send(res, 200, { draftId: draft.id, history: historyFor(draft), posted: hasPosted(draft) });
+  }
+  // Regenerate one draft's script + caption plan from its own pick
+  // data — the fix for drafts made by an older make run, which have
+  // neither and fail the quality review forever. Any status: this
+  // rebuilds content, it does not approve or post anything. The
+  // startup migration below does the same for every stale draft on
+  // boot, so this endpoint is the per-draft "try again" button.
+  const regenMatch = url.pathname.match(/^\/api\/drafts\/(.+)\/regenerate$/);
+  if (regenMatch && req.method === "POST") {
+    const draft = state.drafts.find((d) => d.id === decodeURIComponent(regenMatch[1]));
+    if (!draft) return send(res, 404, { error: "Draft not found" });
+    const result = regenerateDraft(draft, loadBrains());
+    saveState(state);
+    console.log(
+      `regenerated draft ${draft.id}: script + ${result.captionLines} caption lines` +
+        (result.missing.length ? ` (was missing: ${result.missing.join(", ")})` : ""),
+    );
+    return send(res, 200, { draft, ...result });
   }
   // Three distinct outcomes (Katran: post it now, approve it for your
   // posting time, or reject it). Existing approve/reject routes keep
@@ -326,9 +353,23 @@ server.listen(config.port, async () => {
   // tick below handles later runs.
   const bootState = loadState();
   const boot = await maybeFirstBootMake(bootState, config);
-  if (boot.ran) {
+  // Startup migration: drafts from an older make run have no script
+  // or caption plan and fail the Muse quality review forever — no
+  // approve, no render, no way forward. Rebuild them from their own
+  // pick data instead of leaving them permanently unpostable. The
+  // make flow does the same repair on every run; this covers the
+  // case where no make is due (e.g. the daily pick already ran).
+  // Idempotent: good drafts are untouched.
+  const repaired = repairStaleDrafts(bootState, loadBrains());
+  if (boot.ran || repaired.length) {
     saveState(bootState);
-    console.log(`First boot — ran Muse make: ${boot.newDrafts} new drafts`);
+    if (boot.ran) console.log(`First boot — ran Muse make: ${boot.newDrafts} new drafts`);
+    if (repaired.length) {
+      console.log(
+        `Startup repair — regenerated script + caption plan for ${repaired.length} stale draft(s): ` +
+          repaired.map((r) => `${r.id} (${r.captionLines} caption lines)`).join(", "),
+      );
+    }
   }
   // In-process scheduler: one tick every schedulerIntervalMs (60s),
   // plus one tick shortly after startup so today's pick / posting

@@ -8,7 +8,7 @@
 // draft is rejected (the API route checks status AND history).
 //
 // Events: created, approved, posted, rejected, failed, rendered,
-// autopilot-approved, cross-posted. Pure functions over the draft
+// regenerated, autopilot-approved, cross-posted. Pure functions over the draft
 // object; no I/O — persistence is the store's job.
 
 export const LIFECYCLE_EVENTS = [
@@ -18,6 +18,7 @@ export const LIFECYCLE_EVENTS = [
   "rejected",
   "failed",
   "rendered",
+  "regenerated",
   "autopilot-approved",
   "cross-posted",
 ];

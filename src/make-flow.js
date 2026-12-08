@@ -16,8 +16,15 @@ import { runDailyPick } from "./picks.js";
 import { approveNextAtPostingTime, nextPostingTime } from "./autopilot.js";
 import { loadConnections } from "./connections.js";
 import { createCrossPostsForDraft } from "./crosspost.js";
+import { repairStaleDrafts } from "./draft-repair.js";
 
 export async function runMake(state, config, brains = loadBrains()) {
+  // Repair first: drafts from older make runs have no script or
+  // caption plan and fail the quality review forever. Rebuild them
+  // from their own pick data so they are postable again — before the
+  // daily pick adds fresh drafts. Idempotent: good drafts are left
+  // alone, so running make twice never rewrites anything.
+  const repaired = repairStaleDrafts(state, brains);
   const { picks, newDrafts } = await runDailyPick(state, config, brains);
 
   let autopilotNote;
@@ -41,6 +48,7 @@ export async function runMake(state, config, brains = loadBrains()) {
     picks,
     newDrafts,
     picked,
+    repaired,
     autopilotNote,
     nextPost: nextPostingTime(new Date(), config.postingTimes),
     date: new Date().toISOString().slice(0, 10),

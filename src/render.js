@@ -120,13 +120,34 @@ export function ffmpegAvailable(ffmpegBin = "ffmpeg") {
   }
 }
 
+// The error when ffmpeg is not runnable on THIS machine. It says
+// only what was actually checked — the binary is not found here —
+// and gives the Windows install steps, because that is the machine
+// most likely to hit this. It NEVER quotes a version "on this VM":
+// the old text ("install FFmpeg to render (this VM has 8.1.2)") told
+// a Windows user without FFmpeg that the machine they were on had
+// it — the exact opposite of the truth. A version hint belongs only
+// where ffmpeg was actually detected, which is never on this path.
+export function ffmpegMissingMessage(ffmpegBin = "ffmpeg") {
+  return [
+    `FFmpeg is not installed on this machine (${ffmpegBin} not found) — rendering needs FFmpeg.`,
+    `Windows: install it with: winget install Gyan.FFmpeg`,
+    `Or download it from https://ffmpeg.org/download.html, unzip it, and add the bin folder to your PATH.`,
+    `Then check it with: ffmpeg -version`,
+    `Full steps: docs/LOCAL_SETUP.md, section "FFmpeg for rendering (Windows)".`,
+  ].join("\n");
+}
+
 function runFfmpeg(args, ffmpegBin = "ffmpeg") {
   return new Promise((resolve, reject) => {
     const child = spawn(ffmpegBin, args, { stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     child.stderr.on("data", (d) => (stderr += d));
     child.on("error", (err) =>
-      reject(new Error(`could not run ${ffmpegBin}: ${err.message} — is ffmpeg installed?`)),
+      // ENOENT = the binary is not there at all — same missing-ffmpeg
+      // situation as the pre-flight check, so the same install steps.
+      // Any other spawn error is reported as-is.
+      reject(err.code === "ENOENT" ? new Error(ffmpegMissingMessage(ffmpegBin)) : new Error(`could not run ${ffmpegBin}: ${err.message}`)),
     );
     child.on("close", (code) => {
       if (code === 0) return resolve();
@@ -143,7 +164,7 @@ export async function renderDraft(draft, { outDir = rendersDir, ffmpeg = "ffmpeg
     throw new Error("renderDraft needs a draft with an id");
   }
   if (!ffmpegAvailable(ffmpeg)) {
-    throw new Error(`ffmpeg not found (${ffmpeg}) — install FFmpeg to render (this VM has 8.1.2)`);
+    throw new Error(ffmpegMissingMessage(ffmpeg));
   }
   const durationS = Math.max(1, Number(draft.durationS) || 30);
   const plan = draft.captions?.lines?.length || draft.captions?.srt

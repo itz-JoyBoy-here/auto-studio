@@ -1,6 +1,13 @@
 // UI talks to the server only through /api/* — it knows nothing about
 // scoring, collectors or storage. That is what keeps it loosely coupled.
+//
+// Multi-view app: one <section data-view> per view, only one visible at a
+// time. Nav clicks switch views client-side (no reload) and load that
+// view's data; #hash deep-links (e.g. #drafts) work on load and via
+// back/forward. refresh() still reloads everything, for after an action.
 const $ = (id) => document.getElementById(id);
+const VIEWS = ["dashboard", "picks", "drafts", "posted", "brains", "connections"];
+let currentView = "dashboard";
 
 async function api(path, method = "GET", body) {
   const res = await fetch(path, {
@@ -8,19 +15,65 @@ async function api(path, method = "GET", body) {
     headers: body ? { "content-type": "application/json" } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   });
-  return res.json();
+  // A non-JSON body (e.g. a proxy error page) used to throw inside
+  // res.json() and fail the whole click silently. Return a plain
+  // error object instead, so every caller can show it.
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (data && typeof data === "object") return data;
+  return { error: `Server returned HTTP ${res.status} with no JSON body.` };
+}
+
+// Per-draft feedback, shown inline in the draft card (never an
+// alert, never silent): the outcome of the last action on that
+// draft — a confirmation, the exact quality reasons on a block, or
+// a "couldn't reach the server" on a network failure. It lives
+// outside the server data, so refresh() re-renders it into the card
+// instead of wiping it.
+let draftFeedback = {};
+
+function setDraftFeedback(id, kind, text) {
+  draftFeedback[id] = { kind, text };
+}
+
+function draftFeedbackHtml(id) {
+  const fb = draftFeedback[id];
+  if (!fb) return "";
+  return `<p class="feedback ${fb.kind}" role="status">${esc(fb.text)}</p>`;
+}
+
+// One draft action (approve / post-now / reject / regenerate):
+// always leaves visible per-draft feedback. successText may be a
+// string or a function of the response body. On a quality block the
+// exact reasons are shown; on a network failure the user is told
+// nothing changed. Never a silent no-op.
+async function runDraftAction(id, action, { successText, blockedText } = {}) {
+  try {
+    const res = await api(`/api/drafts/${encodeURIComponent(id)}/${action}`, "POST");
+    if (res.error) {
+      const detail = res.quality?.reasons?.length ? res.quality.reasons.join(" ") : res.error;
+      setDraftFeedback(id, "error", `${blockedText ?? "Blocked"}: ${detail}`);
+    } else {
+      setDraftFeedback(id, "ok", typeof successText === "function" ? successText(res) : (successText ?? "Done."));
+    }
+  } catch (err) {
+    setDraftFeedback(id, "error", `Couldn't reach the server (${err.message}) — nothing changed. Try again.`);
+  }
+  await refresh();
 }
 
 function esc(s) {
   return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 }
 
-async function refresh() {
-  const [status, picksRes, draftsRes, brainsRes, dashboardRes, connsRes, postedRes] = await Promise.all([
-    api("/api/status"), api("/api/picks"), api("/api/drafts"), api("/api/brains"),
-    api("/api/dashboard"), api("/api/connections"), api("/api/posted"),
-  ]);
+// --- Per-view loaders (each keeps its old rendering + handlers) ---
 
+async function loadStatus() {
+  const status = await api("/api/status");
   $("status-line").textContent =
     `${status.approvalsInRow}/${status.autopilotUnlockStreak} approvals in a row` +
     (status.autopilotUnlocked ? " — autopilot unlocked" : " — autopilot locked") +
@@ -29,13 +82,22 @@ async function refresh() {
   const badge = $("autopilot-badge");
   badge.textContent = status.autopilot ? "Autopilot on" : "Autopilot off";
   badge.classList.toggle("on", status.autopilot);
-  $("autopilot-btn").disabled = !status.autopilot && !status.autopilotUnlocked;
-  $("autopilot-btn").textContent = status.autopilot ? "Switch off autopilot" : "Switch on autopilot";
-  $("approve-next-btn").hidden = !status.autopilot;
+  // Autopilot controls live on Dashboard and Drafts — keep both in sync.
+  for (const id of ["autopilot-btn", "autopilot-btn-drafts"]) {
+    const btn = $(id);
+    btn.disabled = !status.autopilot && !status.autopilotUnlocked;
+    btn.textContent = status.autopilot ? "Switch off autopilot" : "Switch on autopilot";
+  }
+  for (const id of ["approve-next-btn", "approve-next-btn-drafts"]) {
+    $(id).hidden = !status.autopilot;
+  }
+  return status;
+}
 
+async function loadDashboard() {
   // Dashboard: real counts from state + the Muse insights note.
   // Per-reel views are example / fixture views, never real analytics.
-  const d = dashboardRes;
+  const d = await api("/api/dashboard");
   $("dashboard").innerHTML = `
     <p><strong>${d.picksToday}</strong> pick${d.picksToday === 1 ? "" : "s"} today (${d.picksSkipped} skipped) ·
     <strong>${d.draftsByStatus.waiting ?? 0}</strong> waiting ·
@@ -48,8 +110,11 @@ async function refresh() {
     <p class="muted">Muse: ${esc(d.insights ?? "")}</p>
     <h3>Per-reel views <span class="muted">— example / fixture views, not real analytics</span></h3>
     <ul>${(d.perReelViews ?? []).map((r) => `<li>${esc(r.title)} — ${esc(r.page)}: ${r.views ?? "—"} example views, ${r.score}x (${r.status})</li>`).join("")}</ul>`;
+}
 
+async function loadConnections() {
   // Connections (simulated): add / pause / resume / disconnect.
+  const connsRes = await api("/api/connections");
   const conns = connsRes.connections ?? [];
   $("connections").innerHTML = conns.length
     ? conns.map((c) => `
@@ -68,86 +133,6 @@ async function refresh() {
       </div>`).join("")
     : `<p class="muted">No connections yet — both platforms post as simulated until one is added and paused.</p>`;
 
-  // Posted: simulated cross-post records, one per platform.
-  const posted = postedRes.posted ?? [];
-  $("posted").innerHTML = posted.length
-    ? posted.map((r) => `
-      <div class="pick">
-        <div>
-          <h3>${esc(r.title)}</h3>
-          <p>${esc(r.platform)} — <strong>${esc(r.status)}</strong>${r.scheduledFor ? ` · scheduled for ${esc(r.scheduledFor)}` : ""}${r.postedAt ? ` · posted ${new Date(r.postedAt).toLocaleString()}` : ""}${r.reason ? ` · ${esc(r.reason)}` : ""}</p>
-          <p class="muted small">Simulated — nothing was really uploaded.</p>
-          ${r.copy ? `<details><summary>${esc(r.platform)} copy (Muse)</summary><p>${esc(r.copy.caption ?? r.copy.description ?? "")}</p></details>` : ""}
-        </div>
-      </div>`).join("")
-    : `<p class="muted">Nothing posted yet.</p>`;
-
-  $("picks").innerHTML = picksRes.picks.length
-    ? picksRes.picks.map((p) => `
-      <div class="pick">
-        <div class="score">${p.score}x</div>
-        <div>
-          <h3>${esc(p.title)}</h3>
-          <p>${esc(p.format)}, ${p.durationS} seconds · ${esc(p.page)}</p>
-          <p class="muted">${esc(p.why)}</p>
-        </div>
-        <span class="verdict ${p.status}">${p.status === "picked" ? "Picked" : "Skipped"}</span>
-      </div>`).join("")
-    : `<p class="muted">No picks yet — run today's picks.</p>`;
-
-  $("drafts").innerHTML = draftsRes.drafts.length
-    ? draftsRes.drafts.map((d) => `
-      <div class="draft">
-        <h3>${esc(d.title)}</h3>
-        <p>${esc(d.shape)}, ${d.durationS} seconds · ${d.score}x${d.page ? ` · ${esc(d.page)}` : ""}</p>
-        <p class="muted">Hook: “${esc(d.hook)}”</p>
-        ${d.style ? `<p class="muted small">Style: ${esc(d.style.tone)}</p>` : ""}
-        ${d.quality ? `<p class="small">Quality (Muse): <strong>${esc(d.quality.verdict)}</strong> — ${esc(d.quality.verdictLine)}${d.quality.blocked ? " Posting is blocked." : ""}</p>` : ""}
-        ${d.script ? `<details><summary>Script</summary><p>${esc(d.script)}</p></details>` : ""}
-        ${d.history?.length ? `<details><summary>Lifecycle — ${d.history.length} event${d.history.length === 1 ? "" : "s"}</summary>
-          <ul class="caps">${d.history.map((h) => `<li><code>${new Date(h.at).toLocaleString()}</code> <strong>${esc(h.event)}</strong>${h.detail ? ` — ${esc(h.detail)}` : ""}</li>`).join("")}</ul>
-        </details>` : ""}
-        ${d.captions ? `<details><summary>Caption plan — 9:16, word-timed</summary>
-          <p class="muted small">${esc(d.captions.note)}</p>
-          <ul class="caps">${d.captions.lines.map((l) => `<li><code>${l.start.toFixed(2)}–${l.end.toFixed(2)}s</code> ${esc(l.text)}</li>`).join("")}</ul>
-        </details>` : ""}
-        ${d.renderStatus ? `<p class="muted small">Render: ${esc(d.renderStatus)}${d.renderStatus === "done" && d.renderMp4 ? ` — ${esc(d.renderMp4)}` : ""}${d.renderStatus === "failed" && d.renderError ? ` — ${esc(d.renderError)}` : ""}</p>` : ""}
-        ${d.status === "waiting"
-          ? `<div class="actions">
-               <button class="primary" data-post-now="${esc(d.id)}">Post now</button>
-               <button data-approve="${esc(d.id)}">Approve for ${esc(status.nextPostingTime)}</button>
-               <button data-reject="${esc(d.id)}">Reject</button>
-               <button data-render="${esc(d.id)}">Render captions</button>
-             </div>`
-          : `<p class="done">${draftDoneText(d)}</p>`}
-      </div>`).join("")
-    : `<p class="muted">No drafts yet — run today's picks.</p>`;
-
-  // Brains: designer guidelines + one style card per page.
-  const brains = brainsRes;
-  $("brains").innerHTML = `
-    <h3>Designer brain</h3>
-    <ul>${(brains.designer?.brandGuidelines ?? []).map((g) => `<li>${esc(g)}</li>`).join("")}</ul>
-    ${Object.values(brains.pages ?? {}).map((p) => `
-      <h3>${esc(p.handle)}</h3>
-      <p class="muted">${esc(p.tone)}</p>
-      <p class="small">Formats: ${esc((p.formats ?? []).join(", "))}</p>
-      <p class="small">Hooks that worked: ${(p.hooksThatWorked ?? []).map((h) => `“${esc(h)}”`).join(" · ")}</p>`).join("")}`;
-
-  document.querySelectorAll("[data-approve]").forEach((b) =>
-    b.addEventListener("click", async () => {
-      const res = await api(`/api/drafts/${encodeURIComponent(b.dataset.approve)}/approve`, "POST");
-      if (res.error) alert(res.quality ? `Blocked by the Muse quality review:\n${res.quality.reasons.join("\n")}` : res.error);
-      refresh();
-    }));
-  document.querySelectorAll("[data-post-now]").forEach((b) =>
-    b.addEventListener("click", async () => {
-      const res = await api(`/api/drafts/${encodeURIComponent(b.dataset.postNow)}/post-now`, "POST");
-      if (res.error) alert(res.quality ? `Blocked by the Muse quality review:\n${res.quality.reasons.join("\n")}` : res.error);
-      refresh();
-    }));
-  document.querySelectorAll("[data-reject]").forEach((b) =>
-    b.addEventListener("click", async () => { await api(`/api/drafts/${encodeURIComponent(b.dataset.reject)}/reject`, "POST"); refresh(); }));
   document.querySelectorAll("[data-conn-pause]").forEach((b) =>
     b.addEventListener("click", async () => {
       const res = await api(`/api/connections/${encodeURIComponent(b.dataset.connPause)}/pause`, "POST");
@@ -167,18 +152,188 @@ async function refresh() {
       else alert("Disconnected — the simulated token was deleted right away.");
       refresh();
     }));
+}
+
+async function loadPosted() {
+  // Posted: simulated cross-post records, one per platform.
+  const postedRes = await api("/api/posted");
+  const posted = postedRes.posted ?? [];
+  $("posted").innerHTML = posted.length
+    ? posted.map((r) => `
+      <div class="pick">
+        <div>
+          <h3>${esc(r.title)}</h3>
+          <p>${esc(r.platform)} — <strong>${esc(r.status)}</strong>${r.scheduledFor ? ` · scheduled for ${esc(r.scheduledFor)}` : ""}${r.postedAt ? ` · posted ${new Date(r.postedAt).toLocaleString()}` : ""}${r.reason ? ` · ${esc(r.reason)}` : ""}</p>
+          <p class="muted small">Simulated — nothing was really uploaded.</p>
+          ${r.copy ? `<details><summary>${esc(r.platform)} copy (Muse)</summary><p>${esc(r.copy.caption ?? r.copy.description ?? "")}</p></details>` : ""}
+        </div>
+      </div>`).join("")
+    : `<p class="muted">Nothing posted yet.</p>`;
+}
+
+async function loadPicks() {
+  const picksRes = await api("/api/picks");
+  $("picks").innerHTML = picksRes.picks.length
+    ? picksRes.picks.map((p) => `
+      <div class="pick">
+        <div class="score">${p.score}x</div>
+        <div>
+          <h3>${esc(p.title)}</h3>
+          <p>${esc(p.format)}, ${p.durationS} seconds · ${esc(p.page)}</p>
+          <p class="muted">${esc(p.why)}</p>
+        </div>
+        <span class="verdict ${p.status}">${p.status === "picked" ? "Picked" : "Skipped"}</span>
+      </div>`).join("")
+    : `<p class="muted">No picks yet — run today's picks.</p>`;
+}
+
+async function loadDrafts() {
+  const [status, draftsRes] = await Promise.all([api("/api/status"), api("/api/drafts")]);
+  $("drafts").innerHTML = draftsRes.drafts.length
+    ? draftsRes.drafts.map((d) => `
+      <div class="draft">
+        <h3>${esc(d.title)}</h3>
+        <p>${esc(d.shape)}, ${d.durationS} seconds · ${d.score}x${d.page ? ` · ${esc(d.page)}` : ""}</p>
+        <p class="muted">Hook: “${esc(d.hook)}”</p>
+        ${d.style ? `<p class="muted small">Style: ${esc(d.style.tone)}</p>` : ""}
+        ${d.quality ? `<p class="small">Quality (Muse): <strong>${esc(d.quality.verdict)}</strong> — ${esc(d.quality.verdictLine)}${d.quality.blocked ? " Posting is blocked." : ""}</p>` : ""}
+        ${d.script
+          ? `<div class="script-block"><h4>Script</h4>
+               ${d.beats?.length ? `<ol class="beats">${d.beats.map((b) => `<li>${esc(b)}</li>`).join("")}</ol>` : ""}
+               <p>${esc(d.script)}</p></div>`
+          : `<p class="missing">No script yet — regenerate</p>`}
+        ${d.captions?.lines?.length
+          ? `<div class="script-block"><h4>Caption plan — 9:16, word-timed</h4>
+               <p class="muted small">${esc(d.captions.note ?? "")}</p>
+               <ul class="caps">${d.captions.lines.map((l) => `<li><code>${l.start.toFixed(2)}–${l.end.toFixed(2)}s</code> ${esc(l.text)}</li>`).join("")}</ul></div>`
+          : `<p class="missing">No caption plan yet — regenerate</p>`}
+        ${d.history?.length ? `<details><summary>Lifecycle — ${d.history.length} event${d.history.length === 1 ? "" : "s"}</summary>
+          <ul class="caps">${d.history.map((h) => `<li><code>${new Date(h.at).toLocaleString()}</code> <strong>${esc(h.event)}</strong>${h.detail ? ` — ${esc(h.detail)}` : ""}</li>`).join("")}</ul>
+        </details>` : ""}
+        ${d.renderStatus ? `<p class="muted small">Render: ${esc(d.renderStatus)}${d.renderStatus === "done" && d.renderMp4 ? ` — ${esc(d.renderMp4)}` : ""}${d.renderStatus === "failed" && d.renderError ? ` — ${esc(d.renderError)}` : ""}</p>` : ""}
+        ${draftFeedbackHtml(d.id)}
+        ${d.status === "waiting"
+          ? `<div class="actions">
+               <button class="primary" data-post-now="${esc(d.id)}">Post now</button>
+               <button data-approve="${esc(d.id)}">Approve for ${esc(status.nextPostingTime)}</button>
+               <button data-reject="${esc(d.id)}">Reject</button>
+               <button data-regenerate="${esc(d.id)}">Regenerate script + captions</button>
+               <button data-render="${esc(d.id)}">Render captions</button>
+             </div>`
+          : `<p class="done">${draftDoneText(d)}</p>
+             ${!d.script || !d.captions?.lines?.length
+               ? `<div class="actions"><button data-regenerate="${esc(d.id)}">Regenerate script + captions</button></div>`
+               : ""}`}
+      </div>`).join("")
+    : `<p class="muted">No drafts yet — run today's picks.</p>`;
+
+  document.querySelectorAll("[data-approve]").forEach((b) =>
+    b.addEventListener("click", () =>
+      runDraftAction(b.dataset.approve, "approve", {
+        successText: `Approved for ${status.nextPostingTime}.`,
+        blockedText: "Approve blocked by the Muse quality review",
+      })));
+  document.querySelectorAll("[data-post-now]").forEach((b) =>
+    b.addEventListener("click", () =>
+      runDraftAction(b.dataset.postNow, "post-now", {
+        successText: "Posted now (simulated — no real posting in v1).",
+        blockedText: "Post now blocked by the Muse quality review",
+      })));
+  document.querySelectorAll("[data-reject]").forEach((b) =>
+    b.addEventListener("click", () =>
+      runDraftAction(b.dataset.reject, "reject", { successText: "Rejected." })));
+  document.querySelectorAll("[data-regenerate]").forEach((b) =>
+    b.addEventListener("click", () =>
+      runDraftAction(b.dataset.regenerate, "regenerate", {
+        successText: (res) => `Regenerated script + caption plan (${res.captionLines} caption lines).`,
+        blockedText: "Regenerate failed",
+      })));
   document.querySelectorAll("[data-render]").forEach((b) =>
     b.addEventListener("click", async () => {
+      const id = b.dataset.render;
       b.disabled = true;
       b.textContent = "Rendering…";
-      const res = await api(`/api/drafts/${encodeURIComponent(b.dataset.render)}/render`, "POST");
-      if (res.status === "rendering" && !res.error) alert("Render started in the background (takes ~2x realtime) — refresh in a bit; the draft will show Rendered when done. Demo background — replace with real footage before publishing.");
-      else if (res.status === "rendering") alert("Render already in progress for this draft — refresh in a bit.");
-      else if (res.error) alert(`Render failed: ${res.error}`);
-      else alert(`Rendered (demo background — replace with real footage before publishing):\n${res.mp4}`);
-      refresh();
+      try {
+        const res = await api(`/api/drafts/${encodeURIComponent(id)}/render`, "POST");
+        if (res.status === "rendering" && !res.error) setDraftFeedback(id, "ok", "Render started in the background (takes ~2x realtime) — refresh in a bit; the draft will show Rendered when done. Demo background — replace with real footage before publishing.");
+        else if (res.status === "rendering") setDraftFeedback(id, "error", "Render already in progress for this draft — refresh in a bit.");
+        else if (res.error) setDraftFeedback(id, "error", `Render failed: ${res.error}`);
+        else setDraftFeedback(id, "ok", `Rendered (demo background — replace with real footage before publishing): ${res.mp4}`);
+      } catch (err) {
+        setDraftFeedback(id, "error", `Couldn't reach the server (${err.message}) — nothing changed. Try again.`);
+      }
+      await refresh();
     }));
 }
+
+async function loadBrains() {
+  // Brains: designer guidelines + one style card per page.
+  const brains = await api("/api/brains");
+  $("brains").innerHTML = `
+    <h3>Designer brain</h3>
+    <ul>${(brains.designer?.brandGuidelines ?? []).map((g) => `<li>${esc(g)}</li>`).join("")}</ul>
+    ${Object.values(brains.pages ?? {}).map((p) => `
+      <h3>${esc(p.handle)}</h3>
+      <p class="muted">${esc(p.tone)}</p>
+      <p class="small">Formats: ${esc((p.formats ?? []).join(", "))}</p>
+      <p class="small">Hooks that worked: ${(p.hooksThatWorked ?? []).map((h) => `“${esc(h)}”`).join(" · ")}</p>`).join("")}`;
+}
+
+// Reload every view's data (used after an action, so hidden views are
+// fresh when opened next). A failed loader (e.g. the server went
+// away mid-refresh) must not become an unhandled rejection that
+// swallows the feedback an action just set — log it and keep the
+// last good render on screen.
+async function refresh() {
+  try {
+    await Promise.all([
+      loadStatus(), loadDashboard(), loadPicks(), loadDrafts(),
+      loadBrains(), loadConnections(), loadPosted(),
+    ]);
+  } catch (err) {
+    console.error("refresh failed:", err);
+  }
+}
+
+// --- View switching ---
+
+const VIEW_LOADERS = {
+  dashboard: loadDashboard,
+  picks: loadPicks,
+  drafts: loadDrafts,
+  posted: loadPosted,
+  brains: loadBrains,
+  connections: loadConnections,
+};
+
+function showView(name, { pushHash = true } = {}) {
+  if (!VIEWS.includes(name)) name = "dashboard";
+  currentView = name;
+  document.querySelectorAll("[data-view]").forEach((s) => { s.hidden = s.dataset.view !== name; });
+  document.querySelectorAll("[data-view-link]").forEach((a) => {
+    const active = a.dataset.viewLink === name;
+    a.classList.toggle("is-active", active);
+    if (a.classList.contains("nav-link")) {
+      if (active) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    }
+  });
+  if (pushHash && location.hash !== `#${name}`) history.replaceState(null, "", `#${name}`);
+  // Status (badge, autopilot buttons) lives in the header, so it loads
+  // on every view switch; the view loads its own data.
+  loadStatus();
+  VIEW_LOADERS[name]();
+}
+
+document.querySelectorAll("[data-view-link]").forEach((a) =>
+  a.addEventListener("click", (e) => {
+    e.preventDefault();
+    showView(a.dataset.viewLink);
+  }));
+
+window.addEventListener("hashchange", () => {
+  showView(location.hash.slice(1), { pushHash: false });
+});
 
 // Drafts made before scripts/caption plans existed have no scheduledFor;
 // older "approved" drafts just say Approved.
@@ -188,26 +343,36 @@ function draftDoneText(d) {
   return "Rejected";
 }
 
-$("run-btn").addEventListener("click", async () => {
-  $("run-btn").disabled = true;
-  $("run-btn").textContent = "Picking…";
-  await api("/api/picks/run", "POST");
-  $("run-btn").disabled = false;
-  $("run-btn").textContent = "Run today's picks";
-  refresh();
-});
+// --- Shared actions (nav + in-view buttons do the same thing) ---
 
-$("autopilot-btn").addEventListener("click", async () => {
+async function runPicks(btn) {
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "Picking…";
+  await api("/api/picks/run", "POST");
+  btn.disabled = false;
+  btn.textContent = label;
+  refresh();
+}
+
+async function toggleAutopilot() {
   const res = await api("/api/autopilot/toggle", "POST");
   if (!res.ok) alert(res.reason || "Autopilot is locked.");
   refresh();
-});
+}
 
-$("approve-next-btn").addEventListener("click", async () => {
+async function approveNext() {
   const res = await api("/api/autopilot/approve-next", "POST");
   if (!res.ok) alert(res.reason || "Nothing to approve.");
   refresh();
-});
+}
+
+$("run-btn").addEventListener("click", (e) => runPicks(e.currentTarget));
+$("run-btn-picks").addEventListener("click", (e) => runPicks(e.currentTarget));
+$("autopilot-btn").addEventListener("click", toggleAutopilot);
+$("autopilot-btn-drafts").addEventListener("click", toggleAutopilot);
+$("approve-next-btn").addEventListener("click", approveNext);
+$("approve-next-btn-drafts").addEventListener("click", approveNext);
 
 // Connections form (simulated — no real OAuth).
 $("conn-form").addEventListener("submit", async (e) => {
@@ -254,4 +419,5 @@ $("deletion-confirm-btn").addEventListener("click", async () => {
   refresh();
 });
 
-refresh();
+// Default view is Dashboard; a #hash deep-links to another view.
+showView(location.hash.slice(1) || "dashboard", { pushHash: false });
