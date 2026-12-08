@@ -45,6 +45,7 @@ function waitingDraft() {
     id: "draft-@financewala:salary",
     pickId: "@financewala:salary",
     page: "@financewala",
+    niche: "finance",
     source: "fixture",
     title: "Why your salary feels smaller every year",
     shape: "Explainer",
@@ -148,8 +149,17 @@ function baseFixtures(drafts, aiMode = "in-app") {
       autopilotUnlockStreak: 10,
       autopilot: false,
       perPage: {},
+      perNiche: [],
       perReelViews: [],
       insights: "3 picks today.",
+    },
+    "/api/niches": {
+      niches: [
+        { id: "finance", label: "Finance", blurb: "Money.", pages: ["@financewala"], channels: { instagram: "@itz.finance", youtube: "iTz Finance Shorts" }, picks: 4, picked: 3, drafts: 1, waiting: 1, approved: 0, posted: 0, rejected: 0 },
+        { id: "tech", label: "Tech", blurb: "Gadgets.", pages: ["@techbytes"], channels: { instagram: "@itz.tech", youtube: "iTz Tech Shorts" }, picks: 3, picked: 2, drafts: 0, waiting: 0, approved: 0, posted: 0, rejected: 0 },
+        { id: "fitness", label: "Fitness", blurb: "Workouts.", pages: ["@fitfuel"], channels: { instagram: "@itz.fitness", youtube: "iTz Fitness Shorts" }, picks: 3, picked: 2, drafts: 0, waiting: 0, approved: 0, posted: 0, rejected: 0 },
+        { id: "general", label: "General", blurb: "Fallback.", pages: [], channels: { instagram: "@itz", youtube: "iTz Shorts" }, picks: 0, picked: 0, drafts: 0, waiting: 0, approved: 0, posted: 0, rejected: 0 },
+      ],
     },
     "/api/picks": { picks: [], example: true },
     "/api/drafts": { drafts },
@@ -180,6 +190,24 @@ test("waiting draft card shows all five action buttons", async () => {
   assert.match(html, /Why your salary feels smaller every year/);
   assert.match(html, /Script/);
   assert.match(html, /Caption plan/);
+  // The card says which niche the draft is for and where it goes.
+  assert.match(html, /Niche: Finance/);
+  assert.match(html, /Goes to: Finance → @itz\.finance \(Instagram\) \+ iTz Finance Shorts \(YouTube\)/);
+});
+
+test("niches view shows each niche with its pages and destination channels", async () => {
+  const { get } = await loadApp(baseFixtures([waitingDraft()]), "#niches");
+  const html = get("niches");
+  assert.match(html, /Finance/);
+  assert.match(html, /@financewala/);
+  assert.match(html, /@itz\.finance/);
+  assert.match(html, /iTz Finance Shorts/);
+  assert.match(html, /Tech/);
+  assert.match(html, /@techbytes/);
+  assert.match(html, /@itz\.tech/);
+  assert.match(html, /Fitness/);
+  assert.match(html, /@fitfuel/);
+  assert.match(html, /iTz Fitness Shorts/);
 });
 
 test("buttons still render after a simulated full page reload", async () => {

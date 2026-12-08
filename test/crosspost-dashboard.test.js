@@ -61,8 +61,8 @@ test("approve creates SCHEDULED cross-posts; the scheduler marks them posted at 
 
 test("a paused connection is skipped visibly; a connected one still posts", async () => {
   const state = await freshDrafts();
-  const { list } = addConnection([], { platform: "instagram", accountName: "@a" });
-  pauseConnection(list, "conn-instagram");
+  const { list } = addConnection([], { platform: "instagram", niche: "finance", accountName: "@a" });
+  pauseConnection(list, "conn-instagram-finance");
   const draft = state.drafts[0];
   applyDraftDecision(draft, "post-now", config.postingTimes, atNoon);
   const records = createCrossPostsForDraft(state, draft, { scheduledFor: null, connections: list });
@@ -79,8 +79,8 @@ test("autopilot approval creates scheduled cross-posts — and refuses when all 
   state.approvalsInRow = 10;
   const { list } = addConnection([], { platform: "instagram", accountName: "@a" });
   const both = addConnection(list, { platform: "youtube", accountName: "Chan" }).list;
-  pauseConnection(both, "conn-instagram");
-  pauseConnection(both, "conn-youtube");
+  pauseConnection(both, "conn-instagram-general");
+  pauseConnection(both, "conn-youtube-general");
   const refused = approveNextAtPostingTime(state, config.postingTimes, atNoon, both);
   assert.equal(refused.ok, false);
   assert.match(refused.reason, /nowhere to post/);
@@ -114,16 +114,16 @@ test("dashboard counts come from a known state, views are labelled example", asy
   applyDraftDecision(draft, "post-now", config.postingTimes, atNoon);
   createCrossPostsForDraft(state, draft, { scheduledFor: null, connections: [] });
   const d = buildDashboard(state, config);
-  assert.equal(d.picksToday, 3);
-  assert.equal(d.picksSkipped, 16); // multi-source run: 19 reels scored, 3 picked
-  assert.deepEqual(d.draftsByStatus, { waiting: 2, approved: 0, "posted-now": 1, rejected: 0 });
+  assert.equal(d.picksToday, 9);
+  assert.equal(d.picksSkipped, 20); // multi-niche run: 29 reels scored, 9 picked
+  assert.deepEqual(d.draftsByStatus, { waiting: 8, approved: 0, "posted-now": 1, rejected: 0 });
   assert.equal(d.postedCrossPosts, 2);
-  assert.equal(d.draftsTotal, 3);
+  assert.equal(d.draftsTotal, 9);
   assert.equal(d.example, true);
-  assert.equal(d.perReelViews.length, 19); // one per scored reel, all four example sources
+  assert.equal(d.perReelViews.length, 29); // one per scored reel, all four example sources
   assert.ok(d.perReelViews.every((r) => r.example === true));
   assert.equal(d.perReelViews[0].views, 52000); // fixture example views
-  assert.match(d.insights, /3 picks today/);
+  assert.match(d.insights, /9 picks today/);
   assert.match(d.insights, /No approval streak yet/);
 });
 

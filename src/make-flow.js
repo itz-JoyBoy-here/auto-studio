@@ -38,6 +38,7 @@ export async function runMake(state, config, brains = loadBrains()) {
   const postPickHygiene = repairPageHygiene(state, brains);
   pageHygiene.draftsRepaired.push(...postPickHygiene.draftsRepaired);
   pageHygiene.sourcesRepaired.push(...postPickHygiene.sourcesRepaired);
+  pageHygiene.nichesRepaired.push(...postPickHygiene.nichesRepaired);
   pageHygiene.phantomRemoved ||= postPickHygiene.phantomRemoved;
   pageHygiene.notesMoved += postPickHygiene.notesMoved;
   pageHygiene.notesDropped += postPickHygiene.notesDropped;

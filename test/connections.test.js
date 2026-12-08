@@ -30,7 +30,7 @@ test("adding a connection stores a SIMULATED token, never a real one", () => {
   assert.equal(res.connection.tokenDeletedAt, null);
 });
 
-test("one connection per platform — a second instagram is refused", () => {
+test("one connection per (platform, niche) — a second instagram in the same niche is refused", () => {
   const first = addConnection([], { platform: "instagram", accountName: "@a" });
   assert.equal(first.ok, true);
   const second = addConnection(first.list, { platform: "instagram", accountName: "@b" });
@@ -47,33 +47,33 @@ test("pause / resume round-trips, and pausing removes the platform from postable
   assert.deepEqual(postablePlatforms(withYt), ["instagram", "youtube"]);
   assert.equal(anyPostablePlatform(withYt), true);
 
-  const paused = pauseConnection(withYt, "conn-instagram");
+  const paused = pauseConnection(withYt, "conn-instagram-general");
   assert.equal(paused.ok, true);
   assert.equal(paused.connection.status, "paused");
   assert.deepEqual(postablePlatforms(withYt), ["youtube"]);
   assert.equal(anyPostablePlatform(withYt), true); // youtube still postable
 
-  assert.equal(pauseConnection(withYt, "conn-instagram").ok, false); // already paused
-  const resumed = resumeConnection(withYt, "conn-instagram");
+  assert.equal(pauseConnection(withYt, "conn-instagram-general").ok, false); // already paused
+  const resumed = resumeConnection(withYt, "conn-instagram-general");
   assert.equal(resumed.ok, true);
   assert.equal(resumed.connection.status, "connected");
   assert.deepEqual(postablePlatforms(withYt), ["instagram", "youtube"]);
-  assert.equal(resumeConnection(withYt, "conn-instagram").ok, false); // not paused
+  assert.equal(resumeConnection(withYt, "conn-instagram-general").ok, false); // not paused
 });
 
 test("disconnect deletes the token IMMEDIATELY and keeps an auditable record", () => {
   const { list } = addConnection([], { platform: "youtube", accountName: "Chan" });
   const tokenBefore = list[0].token;
   assert.ok(tokenBefore);
-  const res = disconnectConnection(list, "conn-youtube");
+  const res = disconnectConnection(list, "conn-youtube-general");
   assert.equal(res.ok, true);
   assert.equal(res.connection.status, "disconnected");
   assert.equal(res.connection.token, null);
   assert.ok(res.connection.tokenDeletedAt);
   assert.deepEqual(postablePlatforms(list), ["instagram"]); // youtube no longer postable
   // Disconnecting again is refused; pausing a disconnected one is refused.
-  assert.equal(disconnectConnection(list, "conn-youtube").ok, false);
-  assert.equal(pauseConnection(list, "conn-youtube").ok, false);
+  assert.equal(disconnectConnection(list, "conn-youtube-general").ok, false);
+  assert.equal(pauseConnection(list, "conn-youtube-general").ok, false);
   // A new connection for the same platform replaces the dead record.
   const again = addConnection(list, { platform: "youtube", accountName: "Chan 2" });
   assert.equal(again.ok, true);
@@ -84,8 +84,8 @@ test("disconnect deletes the token IMMEDIATELY and keeps an auditable record", (
 test("all connections paused means autopilot has nowhere to post", () => {
   const { list } = addConnection([], { platform: "instagram", accountName: "@a" });
   const both = addConnection(list, { platform: "youtube", accountName: "Chan" }).list;
-  pauseConnection(both, "conn-instagram");
-  pauseConnection(both, "conn-youtube");
+  pauseConnection(both, "conn-instagram-general");
+  pauseConnection(both, "conn-youtube-general");
   assert.deepEqual(postablePlatforms(both), []);
   assert.equal(anyPostablePlatform(both), false);
   // With NO connections at all, both platforms are postable (simulated).

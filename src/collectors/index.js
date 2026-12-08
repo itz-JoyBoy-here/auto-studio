@@ -6,7 +6,7 @@
 //                     (data/seed-reels.json).
 //   youtube-example — example YouTube Shorts topics (data/seed-youtube.json).
 //   news-example    — example money-news topics (data/seed-news.json).
-//   reddit-example  — example finance-community topics (data/seed-reddit.json).
+//   reddit-example  — example finance- and fitness-community topics (data/seed-reddit.json).
 //   multi           — merges the collectors in config.collectors
 //                     (src/collectors/multi.js).
 // Every example collector reads only a labelled example seed file —

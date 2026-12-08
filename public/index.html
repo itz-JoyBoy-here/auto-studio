@@ -12,6 +12,7 @@
   <span class="tag">Reels &amp; Shorts, on autopilot</span>
   <nav class="nav" aria-label="Sections">
     <a href="#dashboard" data-view-link="dashboard" class="nav-link is-active" aria-current="page">Dashboard</a>
+    <a href="#niches" data-view-link="niches" class="nav-link">Niches</a>
     <a href="#picks" data-view-link="picks" class="nav-link">Picks</a>
     <a href="#drafts" data-view-link="drafts" class="nav-link">Drafts</a>
     <a href="#posted" data-view-link="posted" class="nav-link">Posted</a>
@@ -72,6 +73,28 @@
     </div>
   </section>
 
+  <!-- Niches -->
+  <section class="view" id="view-niches" data-view="niches" hidden>
+    <div class="card">
+      <h2>Niches <span class="muted">— one page, one niche, one set of channels</span></h2>
+      <p class="muted">Every reel belongs to exactly one niche — the niche of
+      the page it was picked from. Each niche has its own source pages
+      (the public pages the app reads), its own style, and its own
+      destination channels: one Instagram account and one YouTube
+      channel. A finance reel goes to the finance channels, never to
+      the tech channels. Channel names are <strong>example names</strong>
+      until real accounts are connected — replace them with your real
+      handles on the Connections page.</p>
+      <p class="muted small">Why this exists: SoloDac runs one page per niche
+      (business stories, CEOs, founders, money, news, politics), each
+      with its own style and schedule. Katran reads "the pages in your
+      niche". How Katran switches niches or maps a pick to a channel
+      is not public anywhere — this mapping is our design on that
+      model, not Katran internals.</p>
+      <div id="niches"><p class="muted">Loading niches…</p></div>
+    </div>
+  </section>
+
   <!-- Picks -->
   <section class="view" id="view-picks" data-view="picks" hidden>
     <div class="card">
@@ -82,6 +105,11 @@
       <div class="cta-row">
         <button id="run-btn-picks" class="primary">Run today's picks</button>
       </div>
+      <label class="muted small">Niche:
+        <select id="picks-niche-filter" aria-label="Filter picks by niche">
+          <option value="all">All niches</option>
+        </select>
+      </label>
       <label class="muted small">Page:
         <select id="picks-page-filter" aria-label="Filter picks by page">
           <option value="all">All pages</option>
@@ -104,6 +132,11 @@
         <button id="autopilot-btn-drafts" class="secondary">Switch on autopilot</button>
         <button id="approve-next-btn-drafts" class="secondary" hidden>Autopilot: approve next due draft</button>
       </div>
+      <label class="muted small">Niche:
+        <select id="drafts-niche-filter" aria-label="Filter drafts by niche">
+          <option value="all">All niches</option>
+        </select>
+      </label>
       <label class="muted small">Page:
         <select id="drafts-page-filter" aria-label="Filter drafts by page">
           <option value="all">All pages</option>
@@ -146,12 +179,26 @@
       autopilot can be tried honestly. Pausing a connection pauses
       autopilot and cross-posts for that platform. Disconnect deletes the
       token right away.</p>
+      <p class="muted">One connection logs in <strong>one niche's channel</strong>:
+      pick the niche, then the platform and the channel name. Instagram
+      connects with Facebook (professional account linked to a Facebook
+      Page); YouTube connects with Google (add your channel). That is
+      Katran's route — here the same form is simulated. Fifteen source
+      pages across three niches need three channel pairs, not fifteen
+      logins: the source pages are public pages the app reads, and only
+      your own destination channels need a login.</p>
       <form id="conn-form" class="inline-form">
+        <select id="conn-niche" aria-label="Niche">
+          <option value="finance">Finance</option>
+          <option value="tech">Tech</option>
+          <option value="fitness">Fitness</option>
+          <option value="general">General</option>
+        </select>
         <select id="conn-platform" aria-label="Platform">
           <option value="instagram">Instagram</option>
           <option value="youtube">YouTube</option>
         </select>
-        <input id="conn-account" type="text" placeholder="Account / Page name" aria-label="Account or Page name">
+        <input id="conn-account" type="text" placeholder="Channel name (e.g. @itz.finance)" aria-label="Account or Page name">
         <input id="conn-page" type="text" placeholder="Facebook Page (Instagram only, optional)" aria-label="Facebook Page">
         <button type="submit" class="primary">Add connection (simulated)</button>
       </form>

@@ -16,6 +16,7 @@
 
 import { canUnlockAutopilot } from "./autopilot.js";
 import { dashboardInsights } from "./muse-ai.js";
+import { nichesSummary } from "./niches.js";
 
 export function buildDashboard(state, config) {
   const drafts = state.drafts ?? [];
@@ -65,6 +66,10 @@ export function buildDashboard(state, config) {
     draftsByStatus,
     draftsTotal: drafts.length,
     perPage,
+    // Per-niche counts (see src/niches.js): the same picks and
+    // drafts broken down by niche, so the Dashboard answers "which
+    // niche is this reel for" at a glance.
+    perNiche: nichesSummary(state),
     inProduction,
     scheduled,
     scheduledCrossPosts,

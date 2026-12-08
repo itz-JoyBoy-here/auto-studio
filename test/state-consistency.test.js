@@ -176,8 +176,8 @@ test("two runDailyPick calls from the same loaded state never produce duplicate 
   const run2 = JSON.parse(JSON.stringify(empty));
   await runDailyPick(run1, config, defaultBrains());
   await runDailyPick(run2, config, defaultBrains());
-  assert.equal(run1.drafts.length, 3);
-  assert.equal(run2.drafts.length, 3);
+  assert.equal(run1.drafts.length, 9);
+  assert.equal(run2.drafts.length, 9);
   assert.deepEqual(
     run1.drafts.map((d) => d.id).sort(),
     run2.drafts.map((d) => d.id).sort(),
@@ -186,17 +186,17 @@ test("two runDailyPick calls from the same loaded state never produce duplicate 
   // dedupe keeps the first occurrence of each id.
   const merged = { ...empty, drafts: [...run1.drafts, ...run2.drafts] };
   dedupeDrafts(merged);
-  assert.equal(merged.drafts.length, 3);
-  assert.equal(new Set(merged.drafts.map((d) => d.id)).size, 3);
+  assert.equal(merged.drafts.length, 9);
+  assert.equal(new Set(merged.drafts.map((d) => d.id)).size, 9);
 });
 
 test("runDailyPick twice on the same state object adds nothing the second time", async () => {
   const state = freshState();
   await runDailyPick(state, config, defaultBrains());
-  assert.equal(state.drafts.length, 3);
+  assert.equal(state.drafts.length, 9);
   await runDailyPick(state, config, defaultBrains());
-  assert.equal(state.drafts.length, 3);
-  assert.equal(new Set(state.drafts.map((d) => d.id)).size, 3);
+  assert.equal(state.drafts.length, 9);
+  assert.equal(new Set(state.drafts.map((d) => d.id)).size, 9);
 });
 
 test("dedupeDrafts drops later duplicates, keeps the first occurrence and order", () => {

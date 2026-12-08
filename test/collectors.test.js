@@ -46,14 +46,14 @@ test("multi merges every configured source, keeping each page's source", async (
   const pages = await collectMulti();
   const sources = [...new Set(pages.map((p) => p.source))].sort();
   assert.deepEqual(sources, ALL_SOURCES_SORTED);
-  assert.equal(pages.length, 8, "2 pages per source x 4 sources");
+  assert.equal(pages.length, 12, "fixture 4 + youtube 3 + news 2 + reddit 3 pages");
   assert.ok(pages.every((p) => p.example === true));
 });
 
 test("multi with an explicit list merges just those sources", async () => {
   const pages = await collectMulti(["fixture", "news-example"]);
   assert.deepEqual([...new Set(pages.map((p) => p.source))].sort(), ["fixture", "news-example"]);
-  assert.equal(pages.length, 4);
+  assert.equal(pages.length, 6);
 });
 
 test("multi throws on an unknown member collector", async () => {
@@ -84,7 +84,12 @@ test("scoring picks across sources with the same threshold — no source is favo
 test("daily run: picks carry source + page from multiple sources, drafts record their source", async () => {
   const state = { picks: [], drafts: [], approvalsInRow: 0, autopilot: false, lastRunAt: null };
   const { picks, newDrafts } = await runDailyPick(state, config, defaultBrains());
-  assert.equal(newDrafts.length, 3, "picksPerDay still caps drafts at 3");
+  // picksPerDay caps drafts at 3 PER NICHE (see src/niches.js): 3
+  // niches x 3 = 9 drafts, so no niche crowds out another.
+  assert.equal(newDrafts.length, 9, "picksPerDay caps drafts at 3 per niche");
+  const perNiche = {};
+  for (const d of newDrafts) perNiche[d.niche] = (perNiche[d.niche] ?? 0) + 1;
+  assert.deepEqual(perNiche, { finance: 3, tech: 3, fitness: 3 });
 
   const pickSources = [...new Set(picks.map((p) => p.source))].sort();
   assert.ok(pickSources.length >= 3, `picks span sources, got: ${pickSources.join(", ")}`);
@@ -111,7 +116,8 @@ test("backwards compatible: a single collector in config runs only that source",
   assert.ok(picks.length > 0);
   assert.ok(picks.every((p) => p.source === "fixture"));
   assert.ok(newDrafts.every((d) => d.source === "fixture"));
-  assert.equal(newDrafts.length, 3);
+  // Fixture-only run still picks per niche: finance 3 + tech 2 + fitness 2.
+  assert.equal(newDrafts.length, 7);
 });
 
 test("multi without a collectors list falls back to all example collectors", async () => {

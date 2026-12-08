@@ -32,7 +32,8 @@
 // calling twice for the same draft + platform creates nothing new.
 
 import { platformCopy } from "./muse-ai.js";
-import { postablePlatforms, PLATFORMS } from "./connections.js";
+import { postablePlatformsForNiche, connectionFor, PLATFORMS } from "./connections.js";
+import { channelFor, nicheLabel } from "./niches.js";
 import { assertScope } from "./permissions.js";
 import { addHistory } from "./lifecycle.js";
 
@@ -102,9 +103,18 @@ export function ensurePosted(state) {
 // (null for post-now), connections (default [] — no connections yet
 // means both platforms are postable, simulated) }.
 // Returns the records created (or already existing) for this draft.
+//
+// The destination is decided by the draft's NICHE (see
+// src/niches.js): a finance draft goes to the finance channels,
+// a tech draft to the tech channels — never to another niche's
+// channel. Each record carries its niche and destination channel
+// name, so the Posted page shows where a reel went. A paused or
+// disconnected channel for that niche is skipped visibly, per
+// niche — pausing Finance never blocks Tech.
 export function createCrossPostsForDraft(state, draft, { scheduledFor = null, connections = [] } = {}) {
   const posted = ensurePosted(state);
-  const postable = postablePlatforms(connections);
+  const niche = draft.niche ?? "general";
+  const postable = postablePlatformsForNiche(connections, niche);
   const now = new Date().toISOString();
   const created = [];
 
@@ -115,18 +125,21 @@ export function createCrossPostsForDraft(state, draft, { scheduledFor = null, co
       continue;
     }
     const copy = platformCopy(draft, platform);
+    const channel = channelFor(niche, platform);
     if (!postable.includes(platform)) {
-      const conn = connections.find((c) => c.platform === platform);
+      const conn = connectionFor(connections, platform, niche);
       const record = {
         id: `post-${draft.id}-${platform}`,
         draftId: draft.id,
         title: draft.title,
         platform,
+        niche,
+        channel,
         status: "skipped",
         reason:
           conn?.status === "paused"
-            ? "Connection paused — cross-post skipped for this platform."
-            : "No connected account for this platform — cross-post skipped.",
+            ? `Connection paused — ${nicheLabel(niche)} ${platform} (${channel}) skipped for this niche.`
+            : `No connected account for ${nicheLabel(niche)} ${platform} (${channel}) — cross-post skipped.`,
         scheduledFor: scheduledFor ?? null,
         postedAt: null,
         copy,
@@ -141,7 +154,7 @@ export function createCrossPostsForDraft(state, draft, { scheduledFor = null, co
     // Least-access scope check: a connected account without the
     // platform's post scope yields a skipped record with the reason,
     // never a post — even though the connection is "connected".
-    const conn = connections.find((c) => c.platform === platform);
+    const conn = connectionFor(connections, platform, niche);
     const scope = assertScope(conn, platform);
     if (!scope.ok) {
       const record = {
@@ -149,6 +162,8 @@ export function createCrossPostsForDraft(state, draft, { scheduledFor = null, co
         draftId: draft.id,
         title: draft.title,
         platform,
+        niche,
+        channel,
         status: "skipped",
         reason: scope.reason,
         scheduledFor: scheduledFor ?? null,
@@ -167,6 +182,8 @@ export function createCrossPostsForDraft(state, draft, { scheduledFor = null, co
       draftId: draft.id,
       title: draft.title,
       platform,
+      niche,
+      channel,
       status: scheduledFor ? "scheduled" : "simulated-posted",
       reason: null,
       scheduledFor: scheduledFor ?? null,
@@ -181,7 +198,7 @@ export function createCrossPostsForDraft(state, draft, { scheduledFor = null, co
     created.push(record);
   }
 
-  addHistory(draft, "cross-posted", `Cross-post records created for ${created.map((r) => `${r.platform} (${r.status})`).join(", ")}.`);
+  addHistory(draft, "cross-posted", `Cross-post records created for ${created.map((r) => `${r.platform} (${r.status})`).join(", ")} — ${nicheLabel(niche)} → ${created.map((r) => r.channel).filter(Boolean).join(" + ")}.`);
   return created;
 }
 

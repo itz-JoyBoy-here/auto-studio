@@ -71,7 +71,7 @@ test("a pick from @moneymind never becomes a @financewala draft", async () => {
     { ...config, collector: "fixture", picksPerDay: 10 },
     defaultBrains(),
   );
-  assert.equal(newDrafts.length, 4, "all four fixture picks at/above 3.0x become drafts");
+  assert.equal(newDrafts.length, 8, "all eight fixture picks at/above 3.0x become drafts (finance 4, tech 2, fitness 2)");
   for (const d of newDrafts) {
     const pick = picks.find((p) => p.id === d.pickId);
     assert.ok(pick, `draft ${d.id} has a matching pick`);
@@ -82,6 +82,8 @@ test("a pick from @moneymind never becomes a @financewala draft", async () => {
   assert.equal(moneymindDrafts.length, 1);
   assert.equal(moneymindDrafts[0].pickId, "@moneymind:emisip");
   assert.equal(newDrafts.filter((d) => d.page === "@financewala").length, 3);
+  assert.equal(newDrafts.filter((d) => d.page === "@techbytes").length, 2);
+  assert.equal(newDrafts.filter((d) => d.page === "@fitfuel").length, 2);
 });
 
 test("multi-page picks stay separate across sources too", async () => {

@@ -218,13 +218,13 @@ test("runMake produces drafts identical in shape to the server's /api/picks/run 
   const brains = defaultBrains();
   const viaMake = freshState();
   const makeResult = await runMake(viaMake, config, brains);
-  assert.equal(makeResult.newDrafts.length, 3);
-  assert.equal(makeResult.picked, 3);
+  assert.equal(makeResult.newDrafts.length, 9, "3 picks per niche, 3 niches");
+  assert.equal(makeResult.picked, 9);
   assert.equal(makeResult.autopilotNote, "Autopilot is off.");
 
   const viaApi = freshState();
   const apiResult = await runDailyPick(viaApi, config, brains); // what POST /api/picks/run calls
-  assert.equal(apiResult.newDrafts.length, 3);
+  assert.equal(apiResult.newDrafts.length, 9);
   const shape = (d) => Object.keys(d).sort();
   assert.deepEqual(shape(makeResult.newDrafts[0]), shape(apiResult.newDrafts[0]));
   // Identical drafts except createdAt and the lifecycle history (each

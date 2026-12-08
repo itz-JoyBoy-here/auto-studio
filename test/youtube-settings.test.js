@@ -109,10 +109,12 @@ test("invalid YouTube settings are refused and leave the record unchanged", asyn
 
 test("a connected account without the post scope gets a skipped record, never a post", async () => {
   const state = await freshDrafts();
-  const { list } = addConnection([], { platform: "youtube", accountName: "Chan" });
+  const draft = state.drafts[0];
+  // The connection must be for the draft's niche — scope is checked
+  // against the channel the draft would actually post to.
+  const { list } = addConnection([], { platform: "youtube", niche: draft.niche, accountName: "Chan" });
   // Strip the upload scope from the (simulated) connection.
   list[0].scopes = ["youtube:view-channel"];
-  const draft = state.drafts[0];
   applyDraftDecision(draft, "post-now", config.postingTimes, atNoon);
   const records = createCrossPostsForDraft(state, draft, { scheduledFor: null, connections: list });
   const yt = records.find((r) => r.platform === "youtube");

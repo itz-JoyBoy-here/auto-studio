@@ -861,6 +861,52 @@ items, and a "Per page" counts list on the Dashboard
 both filter selects and the served `app.js` contains the "Per page"
 rendering.
 
+### 15b. Niches — one page, one niche, one set of channels (2026-12-08)
+
+**Why:** the Dashboard's per-page list was all finance — every example
+page was a finance page and the app had no niche concept at all, so a
+reel could not say which niche it belonged to or which channel it
+would go to.
+
+**How it works in auto-studio:** `src/niches.js` is the single place
+that knows the model. A niche is a topic vertical (Finance, Tech,
+Fitness, General fallback). A page belongs to exactly one niche
+(`PAGE_NICHES` map). A niche has exactly one set of destination
+channels — the user's own Instagram account + YouTube channel
+(`NICHE_CHANNELS`, example names until real accounts connect).
+The decision rule: a pick's niche is its source page's niche; a draft
+inherits its pick's niche; a cross-post goes to that niche's channels
+(`src/crosspost.js` records carry `niche` + `channel`). Picks are
+per niche — the daily limit (`picksPerDay: 3`) applies per niche, so
+Finance cannot crowd Tech and Fitness out of the day (`src/picks.js`
+scores each niche's pages separately). Connections are per
+(platform, niche) (`src/connections.js`): pausing Finance's Instagram
+never blocks Tech's. Legacy picks/drafts without a niche are backfilled
+from their page by `src/draft-repair.js` (`nichesRepaired`).
+
+**Where you see it:** a Niches view (nav) with one card per niche —
+source pages, destination channels, live counts; a Niche filter on
+Picks and Drafts; "Niche: … · Goes to: …" on every pick, draft and
+Posted record; a "Per niche" section on the Dashboard; the Connections
+form takes a niche, and each connection shows its niche. `GET
+/api/niches` serves the registry with live counts.
+
+**Where you log in:** Connections page, one connection per destination
+channel — Instagram via Facebook (professional account linked to a
+Facebook Page), YouTube via Google (add your channel). That is
+Katran's route, quoted in the UI; here the form is simulated (no real
+OAuth yet). Source pages are public pages the app reads — only your
+own destination channels need a login, so 15 source pages across 3
+niches need 3 channel pairs, not 15 logins.
+
+**Honest boundary:** Katran does not publicly document niche switching
+or channel mapping — see `docs/KATRAN_EVIDENCE.md`. This mapping is
+our design on SoloDac's public model (one page = one niche, each with
+its own style and schedule), labelled as such in the code and UI, not
+Katran internals. The landing page's "three example pages" are not
+named there; Tech and Fitness are our example niches, built the same
+way Finance was.
+
 ### 16. Hooks in the first 6 seconds (verified live)
 
 **How it works in auto-studio:** `src/captions.js`

@@ -69,7 +69,7 @@ test("srt timestamps are HH:MM:SS,mmm", () => {
 test("daily run drafts carry a script in the page's style and a caption plan", async () => {
   const state = { picks: [], drafts: [], approvalsInRow: 0, autopilot: false, lastRunAt: null };
   const { newDrafts } = await runDailyPick(state, config, defaultBrains());
-  assert.equal(newDrafts.length, 3);
+  assert.equal(newDrafts.length, 9, "3 picks per niche, 3 niches");
   for (const d of newDrafts) {
     assert.equal(d.status, "waiting");
     assert.ok(d.page.startsWith("@"));

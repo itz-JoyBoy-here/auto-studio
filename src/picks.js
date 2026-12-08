@@ -7,6 +7,7 @@ import { getCollector } from "./collectors/index.js";
 import { loadBrains, getPageBrain, writeScript } from "./brain.js";
 import { ensureHookFirstPlan } from "./captions.js";
 import { addHistory } from "./lifecycle.js";
+import { NICHES, nicheForPage } from "./niches.js";
 
 export async function runDailyPick(state, cfg, brains = loadBrains()) {
   const collector = getCollector(cfg.collector);
@@ -29,11 +30,27 @@ export async function runDailyPick(state, cfg, brains = loadBrains()) {
       exampleByPickId.set(`${page.handle}:${reel.id}`, page.example ?? reel.example ?? true);
     }
   }
-  const results = pickReels(pages, {
-    threshold: cfg.pickThreshold,
-    limit: cfg.picksPerDay,
-  }).map((r) => ({
+  // Picks are per niche, not global (see src/niches.js): each niche
+  // is one Katran-style page — "reads the pages in your niche" — so
+  // the daily limit (cfg.picksPerDay) applies PER NICHE. A finance
+  // runaway can no longer crowd Tech and Fitness out of the day:
+  // every niche gets its own top picks, and a pick's niche is its
+  // source page's niche. Niches are visited in registry order, so
+  // state.picks stays in a stable order (Finance, Tech, Fitness…).
+  const results = [];
+  for (const niche of NICHES) {
+    const nichePages = pages.filter((p) => nicheForPage(p.handle) === niche.id);
+    if (!nichePages.length) continue;
+    results.push(
+      ...pickReels(nichePages, {
+        threshold: cfg.pickThreshold,
+        limit: cfg.picksPerDay,
+      }),
+    );
+  }
+  const stamped = results.map((r) => ({
     ...r,
+    niche: nicheForPage(r.page),
     source: sourceByPickId.get(r.id) ?? cfg.collector,
     example: exampleByPickId.get(r.id) ?? true,
   }));
@@ -48,7 +65,7 @@ export async function runDailyPick(state, cfg, brains = loadBrains()) {
   const draftedIds = new Set(state.drafts.map((d) => d.pickId));
   const draftIds = new Set(state.drafts.map((d) => d.id));
   const newDrafts = [];
-  for (const pick of results.filter((r) => r.status === "picked")) {
+  for (const pick of stamped.filter((r) => r.status === "picked")) {
     if (draftedIds.has(pick.id)) continue;
     if (draftIds.has(`draft-${pick.id}`)) continue;
     draftedIds.add(pick.id);
@@ -66,6 +83,7 @@ export async function runDailyPick(state, cfg, brains = loadBrains()) {
       id: `draft-${pick.id}`,
       pickId: pick.id,
       page: pick.page,
+      niche: pick.niche,
       source: pick.source,
       example: pick.example,
       title: pick.title,
@@ -87,7 +105,7 @@ export async function runDailyPick(state, cfg, brains = loadBrains()) {
     newDrafts.push(draft);
   }
 
-  state.picks = results.map((r) => ({ ...r, createdAt: now }));
+  state.picks = stamped.map((r) => ({ ...r, createdAt: now }));
   state.drafts = [...state.drafts, ...newDrafts];
   state.lastRunAt = now;
   return { picks: state.picks, newDrafts };

@@ -11,6 +11,16 @@ Inspired by how [Katran](https://katran.solodac.com/) picks ideas — see
 `docs/KATRAN_EVIDENCE.md` for exactly what was observed and what is still
 unverified.
 
+**Niches:** every reel belongs to one niche — Finance, Tech or Fitness
+(the example niches shipped in v1). A page belongs to one niche, a niche
+has one Instagram account + one YouTube channel, and a reel goes to its
+niche's channels, never to another niche's. Every pick, draft and posted
+record shows its niche and where it goes ("Goes to"). See the Niches view
+in the app and `src/niches.js` for the model — including the honest
+boundary that Katran does not publicly document how it maps picks to
+channels, so this mapping is our design on SoloDac's public one-page-one-
+niche model.
+
 ## Quickstart
 
 One command boots everything:

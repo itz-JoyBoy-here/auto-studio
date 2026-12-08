@@ -2,7 +2,7 @@
 // found on the user's machine: a Drafts filter offering "undefined",
 // a Dashboard "unknown" page, a blank brain heading, duplicated
 // learned notes, no source on any pick, and only the 6 old fixture
-// picks instead of the 19 multi-source ones.
+// picks instead of the 29 multi-source ones.
 //
 // Every fix here has a regression test: never learn into a phantom
 // "" brain, boot repair re-attributes page-less drafts and drops
@@ -251,7 +251,7 @@ test("repairPageHygiene is idempotent", () => {
   assert.equal(first.draftsRepaired.length, 1);
   assert.equal(first.phantomRemoved, true);
   const second = repairPageHygiene(state, brains);
-  assert.deepEqual(second, { draftsRepaired: [], sourcesRepaired: [], phantomRemoved: false, notesMoved: 0, notesDropped: 0, brainsChanged: false });
+  assert.deepEqual(second, { draftsRepaired: [], sourcesRepaired: [], nichesRepaired: [], phantomRemoved: false, notesMoved: 0, notesDropped: 0, brainsChanged: false });
 });
 
 test("regenerateDraft resolves a page-less draft's page from its pick instead of a blank style.page", () => {
@@ -304,7 +304,7 @@ test("UI filter options exclude falsy pages and the Brains view hides handle-les
 test("picks carry source and the UI card templates show it next to the page", async () => {
   const state = freshState();
   const { picks, newDrafts } = await runDailyPick(state, config, defaultBrains());
-  assert.equal(picks.length, 19, "multi run scores all 19 example reels");
+  assert.equal(picks.length, 29, "multi run scores all 29 example reels");
   assert.ok(picks.every((p) => p.source && ALL_SOURCES.includes(p.source)), "every pick has a known source");
   assert.deepEqual([...new Set(picks.map((p) => p.source))].sort(), ALL_SOURCES, "all four sources present");
   for (const d of newDrafts) {
@@ -321,9 +321,9 @@ test("picks carry source and the UI card templates show it next to the page", as
 
 // --- Fix 5: refresh legacy picks ---
 
-test("runDailyPick on legacy 6-pick state yields 19 multi-source picks, drafting only not-yet-drafted picks", async () => {
+test("runDailyPick on legacy 12-pick state yields 29 multi-source picks, drafting only not-yet-drafted picks", async () => {
   const legacy = await legacyPicks();
-  assert.equal(legacy.length, 6, "the old fixture-only run had 6 picks");
+  assert.equal(legacy.length, 12, "the old fixture-only run had 12 picks");
   assert.ok(legacy.every((p) => !p.source), "legacy picks carry no source");
 
   // The top multi pick is already drafted in the legacy state — the
@@ -342,12 +342,12 @@ test("runDailyPick on legacy 6-pick state yields 19 multi-source picks, drafting
 
   const state = freshState({ picks: legacy, drafts: [alreadyDrafted], lastRunAt: "2026-12-07T06:00:00.000Z" });
   const { picks, newDrafts } = await runDailyPick(state, config, defaultBrains());
-  assert.equal(picks.length, 19, "legacy 6 picks become the 19 multi-source picks");
+  assert.equal(picks.length, 29, "legacy 6 picks become the 29 multi-source picks");
   assert.ok(picks.every((p) => p.source && ALL_SOURCES.includes(p.source)), "every refreshed pick has a source");
   assert.deepEqual([...new Set(picks.map((p) => p.source))].sort(), ALL_SOURCES);
-  assert.equal(newDrafts.length, 2, "3 picked minus the 1 already drafted");
+  assert.equal(newDrafts.length, 8, "9 picked (3 per niche) minus the 1 already drafted");
   assert.equal(newDrafts.some((d) => d.pickId === topPick.id), false, "no duplicate draft for the already-drafted pick");
-  assert.equal(state.drafts.length, 3, "old draft kept, 2 new ones added");
+  assert.equal(state.drafts.length, 9, "old draft kept, 8 new ones added");
 });
 
 test("picksNeedRefresh: legacy state needs it, current state and non-multi config do not", async () => {
@@ -424,7 +424,7 @@ test("runMake on legacy state: the old page-less draft gains its page and source
     assert.equal(state.drafts[0].source, undefined);
 
     const result = await runMake(state, config, brains);
-    assert.equal(result.picks.length, 19, "legacy picks refreshed to 19");
+    assert.equal(result.picks.length, 29, "legacy picks refreshed to 29");
     assert.equal(state.drafts[0].page, "@moneymind", "page backfilled from the refreshed pick");
     assert.equal(state.drafts[0].source, "fixture", "source backfilled from the refreshed pick");
     assert.ok(result.pageHygiene.draftsRepaired.some((r) => r.id === "draft-@moneymind:emisip"));

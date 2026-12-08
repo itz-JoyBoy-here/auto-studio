@@ -36,6 +36,7 @@ import {
 import { createCrossPostsForDraft, updateYouTubeSettings } from "./crosspost.js";
 import { permissionsSummary } from "./permissions.js";
 import { buildDashboard } from "./dashboard.js";
+import { nichesSummary } from "./niches.js";
 import { requestDeletion, checkDeletion, confirmDeletion } from "./data-deletion.js";
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -129,6 +130,15 @@ async function handleRequest(req, res, url) {
   }
   if (url.pathname === "/api/brains" && req.method === "GET") {
     return send(res, 200, loadBrains());
+  }
+  // --- Niches (see src/niches.js) — every niche with its source
+  // pages, destination channels and live counts, so the UI can show
+  // which niche a reel belongs to and where it will go.
+  if (url.pathname === "/api/niches" && req.method === "GET") {
+    return send(res, 200, {
+      niches: nichesSummary(state),
+      note: "One page = one niche; one niche = one Instagram account + one YouTube channel. A reel goes to its niche's channels, never to another niche's. Channel names are example names until real accounts are connected.",
+    });
   }
   if (url.pathname === "/api/picks" && req.method === "GET") {
     return send(res, 200, { picks: state.picks, example: true });

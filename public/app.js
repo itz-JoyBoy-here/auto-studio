@@ -6,10 +6,12 @@
 // view's data; #hash deep-links (e.g. #drafts) work on load and via
 // back/forward. refresh() still reloads everything, for after an action.
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["dashboard", "picks", "drafts", "posted", "brains", "connections", "permissions"];
+const VIEWS = ["dashboard", "niches", "picks", "drafts", "posted", "brains", "connections", "permissions"];
 let currentView = "dashboard";
 let picksPageFilter = "all";
+let picksNicheFilter = "all";
 let draftsPageFilter = "all";
+let draftsNicheFilter = "all";
 let draftsPollTimer = null;
 
 async function api(path, method = "GET", body) {
@@ -89,6 +91,59 @@ function sourceLabel(source) {
   return String(source).replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+// --- Niches (see src/niches.js) ---
+// The Niches view is the single source of truth for niche labels
+// and destination channels: GET /api/niches returns them with live
+// counts. Pick/draft/posted loaders share this cache so a card can
+// show "Niche: Finance · Goes to: ..." without a second source of
+// truth. Falls back to a capitalised id when the endpoint has not
+// answered yet — never a blank niche.
+let nichesById = null;
+
+async function ensureNiches() {
+  if (nichesById) return nichesById;
+  try {
+    const res = await api("/api/niches");
+    nichesById = {};
+    for (const n of res.niches ?? []) nichesById[n.id] = n;
+  } catch {
+    nichesById = {};
+  }
+  return nichesById;
+}
+
+function nicheLabel(id) {
+  const n = nichesById?.[id];
+  if (n) return n.label;
+  return id ? id.charAt(0).toUpperCase() + id.slice(1) : "General";
+}
+
+function goesToText(id) {
+  const n = nichesById?.[id];
+  if (!n) return "";
+  return `Goes to: ${n.label} → ${n.channels.instagram} (Instagram) + ${n.channels.youtube} (YouTube)`;
+}
+
+async function loadNiches() {
+  // Niches: one card per niche — source pages, destination
+  // channels (example names until real accounts connect) and live
+  // counts, so the user can see at a glance which niche a reel is
+  // for and where it will go.
+  const res = await api("/api/niches");
+  nichesById = {};
+  for (const n of res.niches ?? []) nichesById[n.id] = n;
+  $("niches").innerHTML = (res.niches ?? []).map((n) => `
+    <div class="pick">
+      <div>
+        <h3>${esc(n.label)}</h3>
+        <p class="muted">${esc(n.blurb ?? "")}</p>
+        <p>Source pages: ${(n.pages ?? []).map((p) => esc(p)).join(", ") || "none yet"}</p>
+        <p>Goes to: <strong>${esc(n.channels.instagram)}</strong> (Instagram) + <strong>${esc(n.channels.youtube)}</strong> (YouTube) <span class="muted small">— example channel names</span></p>
+        <p class="muted small">${n.picked} picked of ${n.picks} ideas · ${n.drafts} draft${n.drafts === 1 ? "" : "s"} (${n.waiting} waiting, ${n.approved} approved, ${n.posted} posted, ${n.rejected} rejected)</p>
+      </div>
+    </div>`).join("") || `<p class="muted">No niches yet.</p>`;
+}
+
 // --- Per-view loaders (each keeps its old rendering + handlers) ---
 
 async function loadStatus() {
@@ -144,6 +199,8 @@ async function loadDashboard() {
     autopilot <strong>${d.autopilot ? "on" : "off"}</strong></p>
     <p class="muted">Muse: ${esc(d.insights ?? "")}</p>
     <p class="muted small">${esc(aiStatusLabel(ai))}</p>
+    <h3>Per niche</h3>
+    <ul>${(d.perNiche ?? []).map((n) => `<li><strong>${esc(n.label)}</strong> — ${n.picked} picked of ${n.picks} ideas · ${n.drafts} draft${n.drafts === 1 ? "" : "s"} (${n.waiting} waiting, ${n.approved} approved, ${n.posted} posted, ${n.rejected} rejected) · goes to ${esc(n.channels.instagram)} + ${esc(n.channels.youtube)}</li>`).join("") || `<li class="muted">No niches yet.</li>`}</ul>
     <h3>Per page</h3>
     <ul>${Object.values(d.perPage ?? {}).map((pg) => `<li><strong>${esc(pg.page)}</strong> — ${pg.picked} picked of ${pg.picks} ideas · ${pg.drafts} draft${pg.drafts === 1 ? "" : "s"} (${pg.waiting} waiting, ${pg.approved} approved, ${pg.posted} posted, ${pg.rejected} rejected)</li>`).join("") || `<li class="muted">No picks yet.</li>`}</ul>
     <h3>Per-reel views <span class="muted">— example / fixture views, not real analytics</span></h3>
@@ -152,6 +209,7 @@ async function loadDashboard() {
 
 async function loadConnections() {
   // Connections (simulated): add / pause / resume / disconnect.
+  await ensureNiches();
   const connsRes = await api("/api/connections");
   const conns = connsRes.connections ?? [];
   $("connections").innerHTML = conns.length
@@ -159,9 +217,9 @@ async function loadConnections() {
       <div class="pick">
         <div>
           <h3>${esc(c.platform)} — ${esc(c.accountName)}</h3>
-          <p>${c.pageName ? `Page: ${esc(c.pageName)} · ` : ""}Status: <strong>${esc(c.status)}</strong> ·
+          <p>Niche: <strong>${esc(nicheLabel(c.niche ?? "general"))}</strong> · ${c.pageName ? `Page: ${esc(c.pageName)} · ` : ""}Status: <strong>${esc(c.status)}</strong> ·
           token: ${c.token ? "<em>simulated token stored</em>" : "<strong>deleted</strong>"}${c.tokenDeletedAt ? ` (deleted ${new Date(c.tokenDeletedAt).toLocaleString()})` : ""}</p>
-          <p class="muted small">Simulated connection — no real OAuth; never a real credential.</p>
+          <p class="muted small">Simulated connection — no real OAuth; never a real credential. Pausing this pauses only this niche's ${esc(c.platform)} posts.</p>
         </div>
         <span class="actions">
           ${c.status === "connected" ? `<button data-conn-pause="${esc(c.id)}">Pause</button>` : ""}
@@ -169,7 +227,7 @@ async function loadConnections() {
           ${c.status !== "disconnected" ? `<button data-conn-disconnect="${esc(c.id)}">Disconnect (deletes token)</button>` : ""}
         </span>
       </div>`).join("")
-    : `<p class="muted">No connections yet — both platforms post as simulated until one is added and paused.</p>`;
+    : `<p class="muted">No connections yet — every niche posts as simulated until one of its channels is added and paused.</p>`;
 
   document.querySelectorAll("[data-conn-pause]").forEach((b) =>
     b.addEventListener("click", async () => {
@@ -211,6 +269,7 @@ async function loadPermissions() {
 
 async function loadPosted() {
   // Posted: simulated cross-post records, one per platform.
+  await ensureNiches();
   const postedRes = await api("/api/posted");
   const posted = postedRes.posted ?? [];
   $("posted").innerHTML = posted.length
@@ -218,7 +277,7 @@ async function loadPosted() {
       <div class="pick">
         <div>
           <h3>${esc(r.title)}</h3>
-          <p>${esc(r.platform)} — <strong>${esc(r.status)}</strong>${r.scheduledFor ? ` · scheduled for ${esc(r.scheduledFor)}` : ""}${r.postedAt ? ` · posted ${new Date(r.postedAt).toLocaleString()}` : ""}${r.reason ? ` · ${esc(r.reason)}` : ""}</p>
+          <p>${esc(r.platform)} — <strong>${esc(r.status)}</strong>${r.niche ? ` · Niche: ${esc(nicheLabel(r.niche))}` : ""}${r.channel ? ` · Channel: ${esc(r.channel)}` : ""}${r.scheduledFor ? ` · scheduled for ${esc(r.scheduledFor)}` : ""}${r.postedAt ? ` · posted ${new Date(r.postedAt).toLocaleString()}` : ""}${r.reason ? ` · ${esc(r.reason)}` : ""}</p>
           <p class="muted small">Simulated — nothing was really uploaded.</p>
           ${r.copy ? `<details><summary>${esc(r.platform)} copy (Muse)</summary><p>${esc(r.copy.caption ?? r.copy.description ?? "")}</p></details>` : ""}
           ${r.platform === "youtube" && r.settings ? `
@@ -259,8 +318,18 @@ async function loadPosted() {
 }
 
 async function loadPicks() {
+  await ensureNiches();
   const picksRes = await api("/api/picks");
   const allPicks = picksRes.picks ?? [];
+  // Niche filter first, then page: a niche is the topic; a page is
+  // one voice inside it. Filter options never show a blank niche
+  // or page — bad data is for the hygiene repair, not a filter.
+  const niches = [...new Set(allPicks.map((p) => p.niche ?? "general"))].filter(Boolean).sort();
+  const nicheFilter = $("picks-niche-filter");
+  nicheFilter.innerHTML =
+    `<option value="all">All niches</option>` +
+    niches.map((n) => `<option value="${esc(n)}"${picksNicheFilter === n ? " selected" : ""}>${esc(nicheLabel(n))}</option>`).join("");
+  nicheFilter.onchange = () => { picksNicheFilter = nicheFilter.value; loadPicks(); };
   // Filter options never show a blank/undefined page — a pick with
   // no page is bad data for the hygiene repair, not a filter choice.
   const pages = [...new Set(allPicks.map((p) => p.page))].filter(Boolean).sort();
@@ -269,7 +338,9 @@ async function loadPicks() {
     `<option value="all">All pages</option>` +
     pages.map((pg) => `<option value="${esc(pg)}"${picksPageFilter === pg ? " selected" : ""}>${esc(pg)}</option>`).join("");
   filter.onchange = () => { picksPageFilter = filter.value; loadPicks(); };
-  const picks = picksPageFilter === "all" ? allPicks : allPicks.filter((p) => p.page === picksPageFilter);
+  const picks = allPicks
+    .filter((p) => picksNicheFilter === "all" || (p.niche ?? "general") === picksNicheFilter)
+    .filter((p) => picksPageFilter === "all" || p.page === picksPageFilter);
   $("picks").innerHTML = picks.length
     ? picks.map((p) => `
       <div class="pick">
@@ -277,6 +348,7 @@ async function loadPicks() {
         <div>
           <h3>${esc(p.title)}</h3>
           <p>${esc(p.format)}, ${p.durationS} seconds · ${esc(p.page)}${p.source ? ` · Source: ${esc(sourceLabel(p.source))}` : ""}</p>
+          <p class="muted small">Niche: ${esc(nicheLabel(p.niche ?? "general"))}${goesToText(p.niche ?? "general") ? ` · ${esc(goesToText(p.niche ?? "general"))}` : ""}</p>
           <p class="muted">${esc(p.why)}</p>
         </div>
         <span class="verdict ${p.status}">${p.status === "picked" ? "Picked" : "Skipped"}</span>
@@ -285,6 +357,7 @@ async function loadPicks() {
 }
 
 async function loadDrafts() {
+  await ensureNiches();
   const [status, draftsRes] = await Promise.all([api("/api/status"), api("/api/drafts")]);
   const allDrafts = draftsRes.drafts ?? [];
   // A render can fail (or finish) between the click and the refresh:
@@ -300,6 +373,13 @@ async function loadDrafts() {
       else if (d.renderStatus === "done") setDraftFeedback(d.id, "ok", `Rendered (demo background — replace with real footage before publishing): ${d.renderMp4 ?? ""}`);
     }
   }
+  // Niche filter first, then page — same order as Picks.
+  const draftNiches = [...new Set(allDrafts.map((d) => d.niche ?? "general"))].filter(Boolean).sort();
+  const nicheFilter = $("drafts-niche-filter");
+  nicheFilter.innerHTML =
+    `<option value="all">All niches</option>` +
+    draftNiches.map((n) => `<option value="${esc(n)}"${draftsNicheFilter === n ? " selected" : ""}>${esc(nicheLabel(n))}</option>`).join("");
+  nicheFilter.onchange = () => { draftsNicheFilter = nicheFilter.value; loadDrafts(); };
   // Filter options never show a blank/undefined page — a draft with
   // no page is bad data for the hygiene repair, not a filter choice.
   const pages = [...new Set(allDrafts.map((d) => d.page))].filter(Boolean).sort();
@@ -308,12 +388,15 @@ async function loadDrafts() {
     `<option value="all">All pages</option>` +
     pages.map((pg) => `<option value="${esc(pg)}"${draftsPageFilter === pg ? " selected" : ""}>${esc(pg)}</option>`).join("");
   filter.onchange = () => { draftsPageFilter = filter.value; loadDrafts(); };
-  const drafts = draftsPageFilter === "all" ? allDrafts : allDrafts.filter((d) => d.page === draftsPageFilter);
+  const drafts = allDrafts
+    .filter((d) => draftsNicheFilter === "all" || (d.niche ?? "general") === draftsNicheFilter)
+    .filter((d) => draftsPageFilter === "all" || d.page === draftsPageFilter);
   $("drafts").innerHTML = drafts.length
     ? drafts.map((d) => `
       <div class="draft">
         <h3>${esc(d.title)}</h3>
         <p>${esc(d.shape)}, ${d.durationS} seconds · ${d.score}x${d.page ? ` · ${esc(d.page)}` : ""}${d.source ? ` · Source: ${esc(sourceLabel(d.source))}` : ""}</p>
+        <p class="muted small">Niche: ${esc(nicheLabel(d.niche ?? "general"))}${goesToText(d.niche ?? "general") ? ` · ${esc(goesToText(d.niche ?? "general"))}` : ""}</p>
         <p class="muted">Hook: “${esc(d.hook)}”</p>
         ${d.style ? `<p class="muted small">Style: ${esc(d.style.tone)}</p>` : ""}
         ${d.quality ? `<p class="small">Quality (Muse): <strong>${esc(d.quality.verdict)}</strong> — ${esc(d.quality.verdictLine)}${d.quality.blocked ? " Posting is blocked." : ""}</p>` : ""}
@@ -424,7 +507,7 @@ async function loadBrains() {
 async function refresh() {
   try {
     await Promise.all([
-      loadStatus(), loadDashboard(), loadPicks(), loadDrafts(),
+      loadStatus(), loadDashboard(), loadNiches(), loadPicks(), loadDrafts(),
       loadBrains(), loadConnections(), loadPosted(), loadPermissions(),
     ]);
   } catch (err) {
@@ -436,6 +519,7 @@ async function refresh() {
 
 const VIEW_LOADERS = {
   dashboard: loadDashboard,
+  niches: loadNiches,
   picks: loadPicks,
   drafts: loadDrafts,
   posted: loadPosted,
@@ -515,13 +599,14 @@ $("approve-next-btn-drafts").addEventListener("click", approveNext);
 // Connections form (simulated — no real OAuth).
 $("conn-form").addEventListener("submit", async (e) => {
   e.preventDefault();
+  const niche = $("conn-niche").value;
   const platform = $("conn-platform").value;
   const accountName = $("conn-account").value.trim();
   const pageName = $("conn-page").value.trim();
   if (!accountName) { alert("Enter an account / Page name."); return; }
-  const res = await api("/api/connections", "POST", { platform, accountName, pageName: pageName || undefined });
+  const res = await api("/api/connections", "POST", { niche, platform, accountName, pageName: pageName || undefined });
   if (res.error) alert(res.error);
-  else alert(`Simulated ${platform} connection added — the token is simulated, never real.`);
+  else alert(`Simulated ${platform} connection added for ${niche} — the token is simulated, never real.`);
   $("conn-account").value = "";
   $("conn-page").value = "";
   refresh();

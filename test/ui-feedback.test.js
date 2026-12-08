@@ -140,6 +140,7 @@ async function setup() {
     ["GET /api/connections", () => ({ status: 200, body: { connections: [] } })],
     ["GET /api/posted", () => ({ status: 200, body: { posted: [] } })],
     ["GET /api/ai/status", () => ({ status: 200, body: { provider: "meta-model-api", configured: false, mode: "in-app", baseUrl: "https://api.meta.ai/v1", model: "muse-spark-1.3", lastChecked: null, lastError: null } })],
+    ["GET /api/niches", () => ({ status: 200, body: { niches: [{ id: "finance", label: "Finance", blurb: "Money.", pages: ["@financewala"], channels: { instagram: "@itz.finance", youtube: "iTz Finance Shorts" }, picks: 0, picked: 0, drafts: 0, waiting: 0, approved: 0, posted: 0, rejected: 0 }] } })],
     ["POST /api/drafts/draft-stale/approve", () => {
       const quality = qualityReview(stale);
       return { status: 400, body: { error: "Draft fails the Muse quality review — posting is blocked.", quality } };

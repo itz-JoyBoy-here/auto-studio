@@ -1,6 +1,6 @@
 // Reddit example collector — EXAMPLE data only, clearly labelled.
-// Reads data/seed-reddit.json: plausible finance-community
-// discussion topics, written for this project. NOT live Reddit data
+// Reads data/seed-reddit.json: plausible finance- and fitness-
+// community discussion topics, written for this project. NOT live Reddit data
 // — no API, no fetching, no real posts, threads or upvote counts.
 // Same shape as the fixture collector, so scoring, drafts and the UI
 // treat it identically; every page and reel carries source

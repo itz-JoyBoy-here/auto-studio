@@ -3,8 +3,11 @@
 export const config = {
   // A reel is a "pick" when it got at least this many times its page's
   // usual views. Katran's examples pick 3.8x–5.2x and skip 1.1x.
+  // The limit is PER NICHE per day (see src/niches.js): each niche is
+  // one Katran-style page, so Finance, Tech and Fitness each get up
+  // to this many picks a day instead of sharing one global limit.
   pickThreshold: 3.0,
-  // How many picks become drafts per daily run.
+  // How many picks become drafts per niche per daily run.
   picksPerDay: 3,
   // Posting times (24h). Used by the UI week view; nothing posts yet in v1.
   postingTimes: ["13:00", "19:30"],

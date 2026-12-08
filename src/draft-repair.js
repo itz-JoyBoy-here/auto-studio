@@ -11,6 +11,7 @@
 import { getPageBrain, writeScript, ensureLearnFields, MAX_LEARNED_NOTES } from "./brain.js";
 import { ensureHookFirstPlan } from "./captions.js";
 import { addHistory } from "./lifecycle.js";
+import { nicheForPage } from "./niches.js";
 
 // ------------------------------------------------------------------
 // Page hygiene — drafts and brains from older runs can carry a
@@ -70,13 +71,19 @@ function quotedInNote(note) {
 //       attributed to any page.
 //   (c) every brain's learned / hooksThatWorked / rejectedTopics
 //       lists are deduped, and every brain gets a non-empty handle.
-// Returns { draftsRepaired, sourcesRepaired, phantomRemoved,
-// notesMoved, notesDropped, brainsChanged } so the caller can log
-// it. The caller owns saving state and brains when anything changed.
+//   (d) every pick and draft without a niche gains one from its
+//       page (see src/niches.js) — drafts made before niches
+//       existed would otherwise file under "general" forever even
+//       when their page is plainly a finance page.
+// Returns { draftsRepaired, sourcesRepaired, nichesRepaired,
+// phantomRemoved, notesMoved, notesDropped, brainsChanged } so the
+// caller can log it. The caller owns saving state and brains when
+// anything changed.
 export function repairPageHygiene(state, brains) {
   const picksById = new Map((state?.picks ?? []).map((p) => [p.id, p]));
   const draftsRepaired = [];
   const sourcesRepaired = [];
+  const nichesRepaired = [];
   for (const draft of state?.drafts ?? []) {
     if (!draft) continue;
     const pick = picksById.get(draft.pickId);
@@ -97,6 +104,21 @@ export function repairPageHygiene(state, brains) {
     if (!draft.source && pick?.source) {
       draft.source = pick.source;
       sourcesRepaired.push({ id: draft.id, source: pick.source });
+    }
+    // Same repair for the niche: a legacy draft predates niches, so
+    // backfill it from its (now repaired) page. A page that is not
+    // mapped to any niche files under "general" — never blank.
+    if (!draft.niche && draft.page) {
+      draft.niche = nicheForPage(draft.page);
+      nichesRepaired.push({ id: draft.id, niche: draft.niche });
+    }
+  }
+  // Picks get the same backfill — a legacy pick without a niche
+  // would otherwise show under "general" on the Niches view.
+  for (const pick of state?.picks ?? []) {
+    if (pick && !pick.niche && pick.page) {
+      pick.niche = nicheForPage(pick.page);
+      nichesRepaired.push({ id: pick.id, niche: pick.niche });
     }
   }
 
@@ -145,7 +167,7 @@ export function repairPageHygiene(state, brains) {
     }
   }
 
-  return { draftsRepaired, sourcesRepaired, phantomRemoved, notesMoved, notesDropped, brainsChanged };
+  return { draftsRepaired, sourcesRepaired, nichesRepaired, phantomRemoved, notesMoved, notesDropped, brainsChanged };
 }
 
 // A draft needs repair when it is missing anything the quality
