@@ -15,6 +15,11 @@ export function defaultState() {
     approvalsInRow: 0,
     autopilot: false,
     lastRunAt: null,
+    // Scheduler bookkeeping (see src/scheduler.js): lastPickDate is the
+    // local date a daily pick last ran; handledPosts maps
+    // "YYYY-MM-DDTHH:MM" posting slots to true once a tick has dealt
+    // with them, so a slot is never handled twice.
+    scheduler: { lastPickDate: null, handledPosts: {} },
   };
 }
 

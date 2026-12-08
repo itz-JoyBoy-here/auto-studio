@@ -1,0 +1,40 @@
+// The shared daily flow ("Muse make") — pick ideas → write scripts in
+// each page's style (brain) → attach the caption plan → send to Drafts.
+//
+// ONE function, used by every path that runs the daily flow: the CLI
+// (src/make.js), the server's scheduler (src/scheduler.js) and the
+// first-boot run (src/server.js). No duplicated pick/script/autopilot
+// logic anywhere — the CLI is a thin wrapper that prints the summary
+// this returns. Nothing posts here: drafts wait for your OK unless
+// autopilot is ON, in which case the next draft is approved for the
+// next posting time (the same explicit step the API exposes).
+//
+// Takes state + config (+ brains) and mutates state in place, like
+// runDailyPick does; the caller owns saving state.
+import { loadBrains } from "./brain.js";
+import { runDailyPick } from "./picks.js";
+import { approveNextAtPostingTime, nextPostingTime } from "./autopilot.js";
+
+export async function runMake(state, config, brains = loadBrains()) {
+  const { picks, newDrafts } = await runDailyPick(state, config, brains);
+
+  let autopilotNote;
+  if (state.autopilot) {
+    const res = approveNextAtPostingTime(state, config.postingTimes);
+    autopilotNote = res.ok
+      ? `Autopilot is on — approved "${res.draft.title}" for ${res.scheduledFor}.`
+      : `Autopilot is on — ${res.reason}`;
+  } else {
+    autopilotNote = "Autopilot is off.";
+  }
+
+  const picked = picks.filter((p) => p.status === "picked").length;
+  return {
+    picks,
+    newDrafts,
+    picked,
+    autopilotNote,
+    nextPost: nextPostingTime(new Date(), config.postingTimes),
+    date: new Date().toISOString().slice(0, 10),
+  };
+}

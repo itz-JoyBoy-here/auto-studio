@@ -64,9 +64,22 @@ check — toggle at streak 9 → 403; approve → streak 10; toggle → 200, on;
 13:00.` Live check on the real server: `approve-next` while autopilot is off →
 `{"ok":false,"reason":"Autopilot is off."}`.
 
-**Not built yet:** a real scheduler — there is no background job that fires at
-posting times. Autopilot approval happens when the make command runs, the API
-is called, or the UI button is pressed.
+**Built since: the scheduler (unified startup, 2026-12-08).** The missing
+trigger now exists as an in-process scheduler (`src/scheduler.js`, wired
+into `src/server.js` on `npm start`): a tick every 60s runs the daily pick
+at/after 06:00 (never twice a day) and, at each posting time, calls the
+same `approveNextAtPostingTime()` — but only inside a 6-minute window
+after the slot (one 60s check interval + 5 minutes grace), so a server
+restarted hours later does not approve a draft for a long-past slot; each
+slot is marked handled in `state.scheduler.handledPosts` and never handled
+twice. Honest limit: it only runs while the server runs — stop the server
+and nothing fires; on restart the tick runs shortly after startup and
+catches up only inside the due window. See "Unified startup" in the
+README and `test/scheduler.test.js` (fake-time tests for due / not-due /
+no-double-fire / autopilot on-off).
+
+**Not built yet:** real posting to Instagram/YouTube (nothing in this project
+posts anywhere).
 
 ## 3. Brains (per-page brain + central designer brain)
 
@@ -136,8 +149,15 @@ placeholder, not content. The captions and their timing are the draft's
 real ones; the picture behind them is not. Code comments, CLI output,
 API responses, the UI alert and this doc all say so. Replace the
 background with real footage before publishing anything rendered here.
-Rendering is slow on this VM (~75s for a 34s clip, ~2x realtime) and the
-server endpoint waits for ffmpeg to finish. A failed encode deletes any
+Rendering is slow on this VM (~75s for a 34s clip, ~2x realtime). Since
+unified startup (2026-12-08) the API render is non-blocking: `POST
+/api/drafts/:id/render` returns 202 `{status:"rendering"}` at once and
+ffmpeg runs in the background, so the server stays responsive; the draft
+carries `renderStatus` (`rendering`/`done`/`failed`, plus `renderMp4`/
+`renderSrt` on success, `renderError` on failure), visible via `GET
+/api/drafts`. Never two renders of the same draft at once (a second
+request gets 409). The CLI (`npm run render -- <draft-id>`) still waits
+and prints the paths. A failed encode deletes any
 partial output and exits non-zero; a missing/unknown draft id prints
 usage and exits non-zero.
 
@@ -163,7 +183,6 @@ each remaining item" below.
 > "Katran runs inside Claude Code on your laptop, on the plan you already pay
 > for. One command makes the next few days of reels and sends them to your
 > Drafts."
-
 Sample output on the homepage:
 
 ```
@@ -181,6 +200,10 @@ grep). The equivalent here is `npm run make` → `src/make.js`, "Muse make": pic
 ideas → write scripts in each page's style (using the brain) → attach the
 caption plan → send to Drafts → print a Katran-style summary. If autopilot is
 on, it also approves the next draft for the posting time (see feature 2).
+Since unified startup (2026-12-08) the flow lives in `src/make-flow.js`
+(`runMake`) and is shared by the CLI, the server's scheduler and the
+first-boot run — one function, not three copies; `src/make.js` is a thin
+wrapper that prints the summary.
 
 **Verified:** `npm run make` (fresh state) prints:
 
@@ -204,8 +227,7 @@ background is a demo gradient, not footage.
 
 - `npm test`: **25 pass, 0 fail** (13 original + 9 feature tests + 12 new
   render tests in `test/render.test.js`, incl. a 3s integration render
-  asserting a real 1080x1920 MP4; the suite takes ~8s).
-- `npm run make` fresh: 3 drafts created with scripts + caption plans.
+  asserting a real 1080x1920 MP4; the suite takes ~8s).- `npm run make` fresh: 3 drafts created with scripts + caption plans.
 - Server (port 3101) curl checks: `/api/status` (streak 0/10, locked,
   `nextPostingTime: "13:00"`), `/api/brains` (4 guidelines, 2 pages),
   `/api/drafts` (3 waiting, scripts 184–237 chars, caption last-end == duration,
@@ -223,6 +245,33 @@ background is a demo gradient, not footage.
 - No "Claude" wording in `src/ public/ README.md docs/ package.json test/`
   (grep, 2026-12-08).
 
+## Verification summary — unified startup (2026-12-08)
+
+- `npm test`: **40 pass, 0 fail** (25 existing + 15 new in
+  `test/scheduler.test.js`, fake-time tests for pick due / not-due /
+  no-double-fire, the 6-minute posting window, autopilot on/off at
+  posting time, first-boot behaviour, and the shared make function).
+- `npm run make` on fresh state prints the exact same Katran-style
+  summary as before (3 ideas, 3 scripts, "Next post 13:00. Autopilot is
+  off.").
+- Fresh boot with only `npm start` (state deleted): log shows
+  "First boot — ran Muse make: 3 new drafts"; `/api/drafts` → 3 waiting
+  drafts. Restart with existing state: no first-boot run, drafts intact.
+- Endpoint checklist on the live server: `/api/status`, `/api/brains` (4
+  guidelines, 2 pages), `/api/picks` (6 picks), `/api/picks/run` (0 new
+  drafts — already drafted), approve → `approved` + `scheduledFor:
+  "13:00"` streak 1, post-now → `posted-now` streak 2, reject →
+  `rejected` streak 0, re-approve → 400, unknown draft → 404, autopilot
+  toggle locked → 403, `approve-next` while off → 400, `/` → 200.
+- Async render: `POST /api/drafts/draft-@financewala:salary/render` →
+  202 `{status:"rendering"}` at once; duplicate → 409; `/api/status`
+  answered in 8ms during the render; draft showed `renderStatus:
+  "rendering"`, then `"done"` after ~65s; ffprobe: 1080x1920,
+  34.000000s, 542,991 bytes.
+- State left clean: fresh `npm run make` — 3 waiting drafts, streak 0,
+  autopilot off. No server left running (port 3000 free). No commit or
+  push made.
+
 ## What can be done for each remaining item
 
 For every A–Z feature still not built: what it needs, and whether it is
@@ -239,11 +288,11 @@ easy / medium / needs-the-user.
   module under `src/destinations/` behind a `post(draft)` shape; the
   "Post now" / "Approve" outcomes already map onto it. No posting until
   accounts are connected.
-- **Real scheduler** (fire at posting times) — **easy.** Small: an
-  in-process timer in the server that calls the existing
-  `approveNextAtPostingTime()` at 13:00/19:30, or a cron job running
-  `npm run make` — no new dependency. Autopilot approval logic already
-  exists; only the trigger is missing.
+- **Real scheduler** (fire at posting times) — **done 2026-12-08 (unified
+  startup).** In-process timer in the server (`src/scheduler.js`) calls
+  the existing `approveNextAtPostingTime()` at 13:00/19:30 and the shared
+  make flow at 06:00. No new dependency. Honest limit: it only runs
+  while the server runs.
 - **Dashboard / metrics** — **easy.** Counts straight from existing
   state: picks per day, approval streak, drafts by status, scores. No new
   data source needed; a read-only view over `data/state.json`.
@@ -265,8 +314,8 @@ easy / medium / needs-the-user.
 - **Cross-posting to Instagram + YouTube together** — no posting integration.
 - **Real collectors** — only the fixture collector with example data; no real
   niche-page reading.
-- **Real posting / scheduler** — no scheduler; autopilot approval is an explicit
-  step only.
+- **Real posting** — no posting integration; autopilot approval is now
+  fired by the in-process scheduler, but nothing is uploaded anywhere.
 - **Real video footage** — the render step burns real captions onto a generated
   demo gradient; no real source footage is composited yet.
 - **Dashboard with metrics** — no analytics; only the picks/drafts views.

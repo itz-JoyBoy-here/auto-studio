@@ -8,6 +8,11 @@ export const config = {
   picksPerDay: 3,
   // Posting times (24h). Used by the UI week view; nothing posts yet in v1.
   postingTimes: ["13:00", "19:30"],
+  // Daily pick time (24h, local time) — Katran picks at 06:00. The
+  // in-process scheduler runs the daily pick once a day at/after this.
+  dailyPickTime: "06:00",
+  // How often the in-process scheduler checks (server only, ms).
+  schedulerIntervalMs: 60000,
   // Which collector to use. See src/collectors/index.js — register a new
   // one there and change this name, nothing else.
   collector: "fixture",

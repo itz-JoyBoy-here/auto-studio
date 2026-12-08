@@ -13,14 +13,32 @@ unverified.
 
 ## Quickstart
 
+One command boots everything:
+
 ```bash
 npm install   # no dependencies yet — safe to skip
-npm start     # serves http://localhost:3000
-npm run make  # or run the full daily flow from the terminal (Muse make)
+npm start     # server + UI + scheduler at http://localhost:3000
+```
+
+Then open <http://localhost:3000>. What runs inside `npm start`:
+
+- the server and UI (picks, drafts, brains, approvals)
+- the daily pick at **06:00** (Katran's pick time) — plus an automatic
+  first run on a fresh install so the UI has drafts immediately
+- autopilot approvals at the posting times **13:00 / 19:30**, once
+  autopilot is unlocked (10 approvals in a row) and switched on
+- draft actions: approve for the next posting time, post now, reject,
+  and render (background render — the server stays responsive while
+  ffmpeg works, and the draft shows `renderStatus: done` when finished)
+
+Optional standalone extras — same code, not a second copy:
+
+```bash
+npm run make  # run the full daily flow once from the terminal (Muse make)
 npm run render -- <draft-id>  # burn a draft's captions into a real 1080x1920 MP4 (needs system ffmpeg; demo background, not real footage)
 ```
 
-Then open <http://localhost:3000>. Full guide: [`docs/LOCAL_SETUP.md`](docs/LOCAL_SETUP.md).
+Full guide: [`docs/LOCAL_SETUP.md`](docs/LOCAL_SETUP.md).
 
 ## Features built
 
@@ -59,7 +77,7 @@ data — so a new feature plugs in without touching the others:
 
 ```
 src/
-  config.js        # settings only (threshold, picks/day, posting times)
+  config.js        # settings only (threshold, picks/day, posting times, daily pick time, scheduler interval)
   scoring.js       # pure functions: median, score, pick — no I/O
   store.js         # JSON-file state (picks, drafts, approval streak)
   collectors/      # one module per source; register it in index.js
@@ -70,7 +88,9 @@ src/
   captions.js      # word-timed caption plan for a draft script (9:16, .srt-style)
   render.js        # burn a draft's caption plan into a real 1080x1920 MP4 (system ffmpeg; demo gradient background, NOT real footage)
   autopilot.js     # approval streak + autopilot gate — pure logic
-  make.js          # `npm run make`: the full daily flow from the terminal
+  scheduler.js     # in-process scheduler: daily pick at 06:00, autopilot approvals at posting times (runs only while the server runs)
+  make.js          # `npm run make`: thin CLI wrapper around the shared flow
+  make-flow.js     # the shared daily flow (pick → script → captions → Drafts), used by the CLI, the scheduler and first boot
   server.js        # HTTP + API only; no scoring logic lives here
 public/            # the UI — talks to the server only via /api/*
 test/              # node:test, no test framework needed
@@ -98,7 +118,7 @@ Want to add a feature? Examples:
 | `POST` | `/api/drafts/:id/approve` | approve a draft for the next posting time |
 | `POST` | `/api/drafts/:id/post-now` | approve a draft to post now |
 | `POST` | `/api/drafts/:id/reject` | reject a draft (resets the streak, switches autopilot off) |
-| `POST` | `/api/drafts/:id/render` | burn a draft's captions into a real 1080x1920 MP4 (demo background — replace with real footage) |
+| `POST` | `/api/drafts/:id/render` | start a background render of a draft's captions into a real 1080x1920 MP4 — returns 202 `{status:"rendering"}` at once; the draft's `renderStatus` (`rendering`/`done`/`failed`, plus `renderMp4`/`renderSrt`) shows in `GET /api/drafts`. Demo background — replace with real footage |
 | `POST` | `/api/autopilot/toggle` | switch autopilot on/off (locked until 10 in a row) |
 | `POST` | `/api/autopilot/approve-next` | autopilot approves the next waiting draft for the next posting time |
 
@@ -106,7 +126,9 @@ Want to add a feature? Examples:
 
 `npm run make` runs the whole daily flow from the terminal — pick ideas,
 write scripts in each page's style, attach the caption plan, send to
-Drafts — and prints a run summary:
+Drafts — and prints a run summary. It is the same flow `npm start`
+runs on first boot and every day at 06:00 (see "Unified startup"
+below) — one shared function (`src/make-flow.js`), not a second copy:
 
 ```
 Muse make — 2026-12-08
@@ -119,6 +141,35 @@ Next post 19:30. Autopilot is off.
 If autopilot is on, it also approves the next waiting draft for the next
 posting time. Nothing posts: drafts still wait for your OK unless
 autopilot approves them.
+
+## Unified startup — one command runs everything
+
+`npm start` boots the server, the UI and the in-process scheduler
+(`src/scheduler.js`, checked every 60s):
+
+- **First boot:** with no picks and no drafts at all, the server runs
+  the make flow once on startup ("First boot — ran Muse make: N new
+  drafts") so the UI is useful immediately. With existing state it does
+  nothing — the daily tick handles later runs.
+- **Daily pick:** at/after **06:00** local time, once a day, never twice
+  (checked against `lastRunAt` and a `scheduler.lastPickDate` record).
+- **Posting times:** at **13:00 / 19:30**, if autopilot is on, the oldest
+  waiting draft is approved for the next posting time. A slot counts
+  only inside a 6-minute window after it (one 60s check interval + 5
+  minutes grace), so a server restarted hours later does not approve a
+  draft for a long-past slot; each slot is marked handled in
+  `state.scheduler.handledPosts` and never handled twice.
+- **Render:** `POST /api/drafts/:id/render` returns 202 immediately and
+  renders in the background; the draft's `renderStatus` (`rendering` /
+  `done` / `failed`, plus `renderMp4`/`renderSrt` on success) rides on
+  `GET /api/drafts`. Never two renders of the same draft at once.
+
+Honest limits: the scheduler only runs while the server runs — stop the
+server and no pick or approval fires (on restart the tick runs shortly
+after startup and catches up only inside the due window; a slot missed
+by hours is skipped, not back-filled). Renders are still slow (~2x
+realtime) and still use the demo gradient background, not real footage.
+Fixture data only — no real collector or posting yet.
 
 ## Brains
 

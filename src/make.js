@@ -3,38 +3,31 @@
 // it: pick ideas → write scripts in each page's style (brain) → attach
 // the caption plan → send to Drafts → print a run summary.
 //
-// Wording says Muse throughout. Nothing posts here: drafts wait for
-// your OK unless autopilot is ON, in which case the next draft is
-// approved for the next posting time (explicit step — this project has
-// no background scheduler yet).
+// Thin CLI wrapper: the flow itself lives in src/make-flow.js and is
+// shared with the server's scheduler, so the terminal and the server
+// can never drift apart. Wording says Muse throughout. Nothing posts
+// here: drafts wait for your OK unless autopilot is ON, in which case
+// the next draft is approved for the next posting time (explicit step
+// — the server's scheduler does the same at posting times).
 import { config } from "./config.js";
 import { loadState, saveState } from "./store.js";
 import { loadBrains } from "./brain.js";
-import { runDailyPick } from "./picks.js";
-import { approveNextAtPostingTime, nextPostingTime } from "./autopilot.js";
+import { runMake } from "./make-flow.js";
+
+// Re-exported so tests (and anything else) can assert the CLI uses the
+// shared flow instead of its own copy.
+export { runMake };
 
 const state = loadState();
 const brains = loadBrains();
-const { picks, newDrafts } = await runDailyPick(state, config, brains);
-
-let autopilotNote;
-if (state.autopilot) {
-  const res = approveNextAtPostingTime(state, config.postingTimes);
-  autopilotNote = res.ok
-    ? `Autopilot is on — approved "${res.draft.title}" for ${res.scheduledFor}.`
-    : `Autopilot is on — ${res.reason}`;
-} else {
-  autopilotNote = "Autopilot is off.";
-}
+const result = await runMake(state, config, brains);
 saveState(state);
 
-const picked = picks.filter((p) => p.status === "picked").length;
-const today = new Date().toISOString().slice(0, 10);
-console.log(`Muse make — ${today}`);
-console.log(`Picked ${picked} ideas…`);
-console.log(`Wrote ${newDrafts.length} scripts in your style…`);
+console.log(`Muse make — ${result.date}`);
+console.log(`Picked ${result.picked} ideas…`);
+console.log(`Wrote ${result.newDrafts.length} scripts in your style…`);
 console.log(`Sent to your Drafts…`);
-console.log(`Next post ${nextPostingTime(new Date(), config.postingTimes)}. ${autopilotNote}`);
-for (const d of newDrafts) {
+console.log(`Next post ${result.nextPost}. ${result.autopilotNote}`);
+for (const d of result.newDrafts) {
   console.log(`  - ${d.title} (${d.page}, ${d.score}x, ${d.durationS}s)`);
 }

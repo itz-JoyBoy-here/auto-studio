@@ -53,6 +53,7 @@ async function refresh() {
           <p class="muted small">${esc(d.captions.note)}</p>
           <ul class="caps">${d.captions.lines.map((l) => `<li><code>${l.start.toFixed(2)}–${l.end.toFixed(2)}s</code> ${esc(l.text)}</li>`).join("")}</ul>
         </details>` : ""}
+        ${d.renderStatus ? `<p class="muted small">Render: ${esc(d.renderStatus)}${d.renderStatus === "done" && d.renderMp4 ? ` — ${esc(d.renderMp4)}` : ""}${d.renderStatus === "failed" && d.renderError ? ` — ${esc(d.renderError)}` : ""}</p>` : ""}
         ${d.status === "waiting"
           ? `<div class="actions">
                <button class="primary" data-post-now="${esc(d.id)}">Post now</button>
@@ -86,7 +87,9 @@ async function refresh() {
       b.disabled = true;
       b.textContent = "Rendering…";
       const res = await api(`/api/drafts/${encodeURIComponent(b.dataset.render)}/render`, "POST");
-      if (res.error) alert(`Render failed: ${res.error}`);
+      if (res.status === "rendering" && !res.error) alert("Render started in the background (takes ~2x realtime) — refresh in a bit; the draft will show Rendered when done. Demo background — replace with real footage before publishing.");
+      else if (res.status === "rendering") alert("Render already in progress for this draft — refresh in a bit.");
+      else if (res.error) alert(`Render failed: ${res.error}`);
       else alert(`Rendered (demo background — replace with real footage before publishing):\n${res.mp4}`);
       refresh();
     }));
