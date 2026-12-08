@@ -77,6 +77,8 @@ needs to change.
 |---|---|
 | `node: command not found` | Install Node.js 18+ from nodejs.org, then reopen the terminal |
 | `Port 3000 is already in use` | Run with another port: `PORT=4000 npm start`, then open http://localhost:4000 |
+| `npm start` says `Could not read package.json` (Windows) | You ran it one folder too high. `git clone` creates a subfolder named after the repo — run `cd auto-studio` first, then `npm start`. The file lives at `auto-studio\package.json`, not next to it. |
+| PowerShell says `npm.ps1 cannot be loaded because running scripts is disabled` (Windows) | Run this once in that PowerShell window, then retry: `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force` |
 | Picks page is empty | Click **Run today's picks** first — nothing is picked until a run happens |
 | Autopilot button does nothing | It's locked until 10 approvals in a row — that is the design, not a bug |
 | I want real data, not examples | Add a collector — see `src/collectors/index.js` and the README's "Loosely coupled" section |
