@@ -1,0 +1,12 @@
+# Keep runtime state and VCS history out of the Docker build context.
+# Seed files (data/seed-*.json) are NOT ignored — the image needs them.
+.git
+node_modules
+data/state.json
+data/brains.json
+data/connections.json
+data/deletion-requests.json
+data/picks-*.json
+data/renders
+.env
+.DS_Store

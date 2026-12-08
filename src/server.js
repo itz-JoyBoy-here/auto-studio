@@ -7,7 +7,7 @@ import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 import { loadState, saveState } from "./store.js";
-import { loadBrains } from "./brain.js";
+import { loadBrains, saveBrains, applyOutcomeToBrains } from "./brain.js";
 import { runDailyPick } from "./picks.js";
 import { runMake } from "./make-flow.js";
 import { repairStaleDrafts, regenerateDraft } from "./draft-repair.js";
@@ -32,7 +32,8 @@ import {
   resumeConnection,
   disconnectConnection,
 } from "./connections.js";
-import { createCrossPostsForDraft } from "./crosspost.js";
+import { createCrossPostsForDraft, updateYouTubeSettings } from "./crosspost.js";
+import { permissionsSummary } from "./permissions.js";
 import { buildDashboard } from "./dashboard.js";
 import { requestDeletion, checkDeletion, confirmDeletion } from "./data-deletion.js";
 
@@ -66,6 +67,21 @@ function readJsonBody(req) {
     });
     req.on("error", () => resolve(null));
   });
+}
+
+// Learning at decision time: after a decision lands in a draft's
+// history, record it into the page brains IMMEDIATELY — the hook that
+// worked, the topic that didn't — instead of waiting for the next
+// make run. Idempotent: applyOutcomeToBrains skips any draft already
+// in brains.learnedDraftIds, so a reject of an already-learned draft
+// never double-counts. Only called after a successful decision (the
+// routes below return 400/404 before reaching it), never on a failed
+// one. Persists via saveBrains only when something new was learned.
+function learnFromDecisions(state) {
+  const brains = loadBrains();
+  const result = applyOutcomeToBrains(state, brains);
+  if (result.learned.length > 0) saveBrains(brains);
+  return result;
 }
 
 // Draft ids with a render currently running in the background —
@@ -179,7 +195,10 @@ const server = createServer(async (req, res) => {
     }
     recordDecision(state, action !== "reject");
     saveState(state);
-    return send(res, 200, { draft, approvalsInRow: state.approvalsInRow, crossPosts });
+    // Learn immediately at decision time (see learnFromDecisions):
+    // the next GET /api/brains already shows the note.
+    const learned = learnFromDecisions(state);
+    return send(res, 200, { draft, approvalsInRow: state.approvalsInRow, crossPosts, learned: learned.learned });
   }
   // Render a draft's captions into a real 1080x1920 MP4. Honest limit:
   // the background is a generated demo gradient, not real footage
@@ -255,7 +274,9 @@ const server = createServer(async (req, res) => {
       connections,
     });
     saveState(state);
-    return send(res, 200, { ...result, approvalsInRow: state.approvalsInRow, crossPosts });
+    // Learn immediately at decision time, same as the manual routes.
+    const learned = learnFromDecisions(state);
+    return send(res, 200, { ...result, approvalsInRow: state.approvalsInRow, crossPosts, learned: learned.learned });
   }
 
   // --- Connections (Katran: "Open Connections, press Continue with
@@ -293,6 +314,11 @@ const server = createServer(async (req, res) => {
     return send(res, 200, result);
   }
 
+  // --- Permissions (least-access scopes, src/permissions.js) ---
+  if (url.pathname === "/api/permissions" && req.method === "GET") {
+    return send(res, 200, permissionsSummary(loadConnections()));
+  }
+
   // --- Posted page (Katran: "Each reel goes to Instagram and YouTube
   // Shorts together." / "Both show on your Posted page with a link.")
   // Simulated cross-post records — nothing was really uploaded.
@@ -302,6 +328,22 @@ const server = createServer(async (req, res) => {
       simulated: true,
       note: "Simulated cross-posts — nothing was really uploaded; no real posting integration exists.",
     });
+  }
+  // YouTube Shorts upload settings for one cross-post record: title,
+  // description, visibility (unlisted | public | private, default
+  // unlisted) and audience (madeForKids). Editable ONLY while the
+  // record is "scheduled" — once simulated-posted the settings are
+  // locked (400). The upload itself stays simulated.
+  const ytSettingsMatch = url.pathname.match(/^\/api\/posted\/(.+)\/youtube-settings$/);
+  if (ytSettingsMatch && (req.method === "PATCH" || req.method === "POST")) {
+    const body = await readJsonBody(req);
+    if (!body) return send(res, 400, { error: "Invalid JSON body." });
+    const record = (state.posted ?? []).find((r) => r.id === decodeURIComponent(ytSettingsMatch[1]));
+    if (!record) return send(res, 404, { error: "Cross-post record not found." });
+    const result = updateYouTubeSettings(record, body);
+    if (!result.ok) return send(res, 400, result);
+    saveState(state);
+    return send(res, 200, { record: result.record, simulated: true });
   }
 
   // --- Dashboard (REEL-INSPIRED, not a Katran website fact — see
@@ -384,6 +426,9 @@ server.listen(config.port, async () => {
         approveNext: approveNextAtPostingTime,
       });
       saveState(tickState);
+      // Scheduler approvals are decisions too: learn them at once
+      // rather than waiting for the next make run.
+      learnFromDecisions(tickState);
       if (summary.picked || summary.dueSlots.length > 0) {
         console.log(
           `scheduler tick: picked=${summary.picked} newDrafts=${summary.newDrafts} ` +

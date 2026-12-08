@@ -17,6 +17,7 @@
     <a href="#posted" data-view-link="posted" class="nav-link">Posted</a>
     <a href="#brains" data-view-link="brains" class="nav-link">Brains</a>
     <a href="#connections" data-view-link="connections" class="nav-link">Connections</a>
+    <a href="#permissions" data-view-link="permissions" class="nav-link">Permissions</a>
   </nav>
   <span id="autopilot-badge" class="badge">Autopilot off</span>
   <button id="run-btn" class="primary nav-run">Run picks</button>
@@ -81,6 +82,11 @@
       <div class="cta-row">
         <button id="run-btn-picks" class="primary">Run today's picks</button>
       </div>
+      <label class="muted small">Page:
+        <select id="picks-page-filter" aria-label="Filter picks by page">
+          <option value="all">All pages</option>
+        </select>
+      </label>
       <h3>Today's picks <span class="muted">— example data</span></h3>
       <div id="picks"><p class="muted">No picks yet — run today's picks.</p></div>
       <p class="muted small">The number is how many times its usual views a
@@ -98,6 +104,11 @@
         <button id="autopilot-btn-drafts" class="secondary">Switch on autopilot</button>
         <button id="approve-next-btn-drafts" class="secondary" hidden>Autopilot: approve next due draft</button>
       </div>
+      <label class="muted small">Page:
+        <select id="drafts-page-filter" aria-label="Filter drafts by page">
+          <option value="all">All pages</option>
+        </select>
+      </label>
       <div id="drafts"><p class="muted">No drafts yet — run today's picks.</p></div>
     </div>
   </section>
@@ -168,10 +179,35 @@
       </form>
       <p id="deletion-check-result" class="muted small"></p>
     </div>
+
+    <div class="card">
+      <h2>Support</h2>
+      <p class="muted">Questions, bugs, or ideas? The project is open source
+      (MIT) — file an issue on GitHub and it is tracked in public:</p>
+      <p><a href="https://github.com/itz-JoyBoy-here/auto-studio/issues">github.com/itz-JoyBoy-here/auto-studio/issues</a></p>
+      <p class="muted small">There is no support email — GitHub Issues is the
+      support route. Do not email a personal address; issues keep the
+      conversation where everyone can see the answer.</p>
+    </div>
+  </section>
+
+  <!-- Permissions — least access only -->
+  <section class="view" id="view-permissions" data-view="permissions" hidden>
+    <div class="card">
+      <h2>Permissions <span class="muted">— least access only</span></h2>
+      <p class="muted">Katran: “Katran asks for the least access it needs, and you
+      can remove it at any time.” This app reads your profile and recent
+      posts, and posts only reels you approve (or autopilot approves).
+      It never reads your direct messages, never sends messages or
+      comments as you, and never deletes or changes your other videos.
+      Disconnect any time — one button removes the connection and
+      deletes your access token.</p>
+      <div id="permissions"><p class="muted">Loading permissions…</p></div>
+    </div>
   </section>
 </main>
 
-<footer class="muted small">Auto Studio v0.1.0 — example data only. Topics and shapes are borrowed; videos are made fresh.</footer>
+<footer class="muted small">Auto Studio v0.1.0 — example data only. Topics and shapes are borrowed; videos are made fresh. · <a href="https://github.com/itz-JoyBoy-here/auto-studio">GitHub</a> — star it or contribute · Support: <a href="https://github.com/itz-JoyBoy-here/auto-studio/issues">GitHub Issues</a></footer>
 <script src="app.js"></script>
 </body>
 </html>

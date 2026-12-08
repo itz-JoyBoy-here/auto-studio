@@ -18,6 +18,12 @@ const brainsFile = join(dataDir, "brains.json");
 // Seeded from the fixture pages in data/seed-reels.json: the hooks that
 // actually worked there, and the tone each page's winning reels use.
 // Edit data/brains.json to teach a page a new style — no code changes.
+//
+// Learning fields: `learned` (short notes from past draft outcomes),
+// `rejectedTopics` (topics that were rejected, so they are not
+// re-pitched), and top-level `learnedDraftIds` (draft ids whose
+// outcome is already recorded, so a run never learns the same draft
+// twice). See learnFromOutcome / applyOutcomeToBrains below.
 export function defaultBrains() {
   return {
     designer: {
@@ -44,6 +50,8 @@ export function defaultBrains() {
           "50% needs. 30% wants. 20% future you.",
           "One hundred rupees. Every single day.",
         ],
+        learned: [],
+        rejectedTopics: [],
         notes: "Leads with the salary/inflation pain point; short sentences.",
       },
       "@moneymind": {
@@ -54,9 +62,15 @@ export function defaultBrains() {
           "Five minutes of maths, years of difference.",
           "Three traps, one card.",
         ],
+        learned: [],
+        rejectedTopics: [],
         notes: "Wins on head-to-head comparisons (EMI vs SIP, card traps).",
       },
     },
+    // Draft ids whose outcome has already been learned — see
+    // applyOutcomeToBrains. Kept at the top level so it survives
+    // loadBrains' shallow merge of the saved file.
+    learnedDraftIds: [],
   };
 }
 
@@ -134,4 +148,141 @@ export function writeScript(pick, pageBrain, designerBrain) {
       guidelines,
     },
   };
+}
+
+// ------------------------------------------------------------------
+// Learning brains — OUR feedback loop, not a Katran website fact.
+// Katran's site never mentions brains or learning (0 matches for
+// "brain" or "learn" on the homepage/privacy pages, checked
+// 2026-12-08); the "brain learns from what goes viral" line is
+// reel-only. This is our own implementation: when a draft's outcome
+// is known (approved / posted / rejected), record it back into that
+// page's brain so the next script leans on what worked and avoids
+// what didn't. The caller owns persisting via saveBrains.
+// ------------------------------------------------------------------
+
+// Caps keep the learned lists readable: the newest entries win.
+export const MAX_HOOKS_WORKED = 10;
+export const MAX_REJECTED_TOPICS = 10;
+export const MAX_LEARNED_NOTES = 20;
+
+// Decisions that count as "this worked" vs "this didn't".
+export const POSITIVE_DECISIONS = ["approved", "posted-now"];
+export const NEGATIVE_DECISIONS = ["rejected"];
+
+// Lifecycle history events that carry a decision, mapped to the
+// outcome decision they mean. "posted" is the history event for a
+// post-now decision; "autopilot-approved" is the extra event the
+// autopilot path adds alongside "approved" for the same draft.
+export const DECISION_EVENTS = {
+  approved: "approved",
+  posted: "posted-now",
+  "autopilot-approved": "approved",
+  rejected: "rejected",
+};
+
+// Make sure a page brain has the learning lists (brains saved before
+// learning existed don't). Mutates and returns the brain.
+export function ensureLearnFields(pageBrain) {
+  if (!Array.isArray(pageBrain.hooksThatWorked)) pageBrain.hooksThatWorked = [];
+  if (!Array.isArray(pageBrain.learned)) pageBrain.learned = [];
+  if (!Array.isArray(pageBrain.rejectedTopics)) pageBrain.rejectedTopics = [];
+  return pageBrain;
+}
+
+// Append `value` to `list` without duplicates, keeping at most `cap`
+// entries — the newest entries are kept.
+function pushCapped(list, value, cap) {
+  if (!value) return list;
+  const next = list.filter((v) => v !== value);
+  next.push(value);
+  return next.slice(-cap);
+}
+
+// Record one draft's outcome into its page's brain.
+//   draft: the draft (needs id, page, hook, title, shape; score/views optional)
+//   outcome: { decision: "approved" | "posted-now" | "rejected",
+//              views?, score?, date? } — date "YYYY-MM-DD", defaults to today.
+// Approved / posted-now: the hook joins hooksThatWorked (deduped,
+// capped) and a short note records the hook, score and format.
+// Rejected: the draft's topic (its title) joins rejectedTopics and
+// the note records it as a topic to avoid.
+// Returns { applied, note } — applied is false when the draft was
+// already learned (its id is in brains.learnedDraftIds) or the
+// decision is unknown, so re-running never double-counts. The
+// caller owns saveBrains.
+export function learnFromOutcome(brains, draft, outcome) {
+  if (!brains || typeof brains !== "object") throw new Error("learnFromOutcome needs brains");
+  if (!draft || typeof draft !== "object") throw new Error("learnFromOutcome needs a draft");
+  const decision = outcome?.decision;
+  if (!POSITIVE_DECISIONS.includes(decision) && !NEGATIVE_DECISIONS.includes(decision)) {
+    return { applied: false, reason: `Unknown decision: ${decision}` };
+  }
+  if (!Array.isArray(brains.learnedDraftIds)) brains.learnedDraftIds = [];
+  if (draft.id && brains.learnedDraftIds.includes(draft.id)) {
+    return { applied: false, reason: `Draft ${draft.id} already learned` };
+  }
+
+  const handle = draft.page || "";
+  if (!brains.pages) brains.pages = {};
+  if (!brains.pages[handle]) {
+    // First time this page is learned from: persist the fallback
+    // brain so the notes land somewhere that survives a reload.
+    brains.pages[handle] = getPageBrain(brains, handle);
+  }
+  const pageBrain = ensureLearnFields(brains.pages[handle]);
+
+  const date = outcome?.date ?? new Date().toISOString().slice(0, 10);
+  const scorePart =
+    outcome?.score !== undefined && outcome?.score !== null ? ` (${outcome.score}x)` : "";
+  const formatPart = draft.shape ? `, ${draft.shape} format` : "";
+  let note;
+  if (POSITIVE_DECISIONS.includes(decision)) {
+    if (draft.hook) {
+      pageBrain.hooksThatWorked = pushCapped(pageBrain.hooksThatWorked, draft.hook, MAX_HOOKS_WORKED);
+    }
+    const verb = decision === "posted-now" ? "Posted" : "Approved";
+    note = `${verb} ${date}: hook '${draft.hook || draft.title}' worked${scorePart}${formatPart}.`;
+  } else {
+    pageBrain.rejectedTopics = pushCapped(pageBrain.rejectedTopics, draft.title || draft.hook || draft.id, MAX_REJECTED_TOPICS);
+    note = `Rejected ${date}: '${draft.title || draft.hook || draft.id}' — topic to avoid.`;
+  }
+  pageBrain.learned = pushCapped(pageBrain.learned, note, MAX_LEARNED_NOTES);
+  if (draft.id) brains.learnedDraftIds.push(draft.id);
+  return { applied: true, note };
+}
+
+// Scan state.drafts for decision events not yet learned and apply
+// them to the brains. A draft is learned once: brains.learnedDraftIds
+// records every draft id already applied, so re-running (every make
+// run, every scheduler tick) never double-counts. The first decision
+// event in a draft's history wins — a draft only ever gets one
+// decision (the API refuses a second), and the autopilot path adds
+// both "approved" and "autopilot-approved" for the same draft, which
+// is still one outcome.
+// Returns { learned: [draftId, ...], notes: [note, ...] } — empty
+// when nothing new happened. The caller owns saveBrains when
+// learned.length > 0.
+export function applyOutcomeToBrains(state, brains) {
+  const learned = [];
+  const notes = [];
+  const picksById = new Map((state?.picks ?? []).map((p) => [p.id, p]));
+  for (const draft of state?.drafts ?? []) {
+    if (!draft || !draft.id) continue;
+    if (Array.isArray(brains?.learnedDraftIds) && brains.learnedDraftIds.includes(draft.id)) continue;
+    const decisionEvent = (draft.history ?? []).find((h) => Object.hasOwn(DECISION_EVENTS, h.event));
+    if (!decisionEvent) continue;
+    const pick = picksById.get(draft.pickId);
+    const result = learnFromOutcome(brains, draft, {
+      decision: DECISION_EVENTS[decisionEvent.event],
+      score: draft.score ?? pick?.score,
+      views: pick?.views,
+      date: typeof decisionEvent.at === "string" ? decisionEvent.at.slice(0, 10) : undefined,
+    });
+    if (result.applied) {
+      learned.push(draft.id);
+      notes.push(result.note);
+    }
+  }
+  return { learned, notes };
 }

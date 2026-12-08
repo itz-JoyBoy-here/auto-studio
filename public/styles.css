@@ -199,3 +199,8 @@ footer { max-width: 860px; margin: 0 auto; padding: 0 24px 32px; }
   .hero h1 { font-size: 26px; }
   .pick { flex-wrap: wrap; }
 }
+
+/* --- Permissions + YouTube settings (governance) --- */
+.yt-settings { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.yt-settings h4 { margin: 0 0 4px; }
+.yt-edit input[type="text"] { flex: 1 1 220px; }

@@ -112,6 +112,46 @@ export function qualityReview(draft) {
     checks.push({ id: "claim-safe", pass: true, blocking: true, detail: "No unverified claim words." });
   }
 
+  // Originality (Katran evidence, homepage, fetched 2026-12-08):
+  //   "It copies the topic and the shape, never the footage, and
+  //   makes it in your style." / "Your footage stays original.
+  //   Topics and shapes are borrowed; videos are made fresh."
+  // The source reel is recorded as inspiration only
+  // (draft.sourceId / pickId + sourceUrl when present,
+  // inspirationOnly: true); the script is this project's own
+  // generated text and footage is never copied. BLOCK only when the
+  // script is empty (already blocked above) or is nothing but the
+  // source title repeated — a script with no added beats is not
+  // original work. Anything else passes with the inspiration
+  // recorded.
+  const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const sourceId = draft?.sourceId ?? draft?.pickId ?? null;
+  const sourceUrl = draft?.sourceUrl ?? null;
+  const scriptIsTitleOnly = script.length > 0 && norm(script) === norm(draft?.title) && norm(draft?.title).length > 0;
+  const originalityPass = script.length > 0 && !scriptIsTitleOnly;
+  if (scriptIsTitleOnly) {
+    checks.push({ id: "originality", pass: false, blocking: true, detail: "Script only repeats the source title — no added beats, no original content." });
+    reasons.push("Script only repeats the source title — no original content.");
+  } else if (!script) {
+    checks.push({ id: "originality", pass: false, blocking: true, detail: "No script — nothing original to post." });
+  } else {
+    checks.push({
+      id: "originality",
+      pass: true,
+      blocking: true,
+      detail: `Original: source ${sourceId ?? "unknown"} is inspiration only (topic + shape borrowed, footage never copied); the script is this project's own text.`,
+    });
+  }
+  const originality = {
+    pass: originalityPass,
+    blocking: true,
+    sourceId,
+    sourceUrl,
+    inspirationOnly: true,
+    detail:
+      checks.find((c) => c.id === "originality")?.detail ?? "",
+  };
+
   const duration = Number(draft?.durationS);
   if (Number.isFinite(duration) && (duration < DURATION_WINDOW_S[0] || duration > DURATION_WINDOW_S[1])) {
     warnings.push(
@@ -145,6 +185,7 @@ export function qualityReview(draft) {
     checks,
     hookStrength: strength,
     claimSafe: !banned,
+    originality,
     verdictLine,
   };
 }

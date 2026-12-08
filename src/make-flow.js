@@ -11,7 +11,7 @@
 //
 // Takes state + config (+ brains) and mutates state in place, like
 // runDailyPick does; the caller owns saving state.
-import { loadBrains } from "./brain.js";
+import { loadBrains, saveBrains, applyOutcomeToBrains } from "./brain.js";
 import { runDailyPick } from "./picks.js";
 import { approveNextAtPostingTime, nextPostingTime } from "./autopilot.js";
 import { loadConnections } from "./connections.js";
@@ -26,6 +26,17 @@ export async function runMake(state, config, brains = loadBrains()) {
   // alone, so running make twice never rewrites anything.
   const repaired = repairStaleDrafts(state, brains);
   const { picks, newDrafts } = await runDailyPick(state, config, brains);
+
+  // Learning brains: decisions made since the last run (approved /
+  // posted / rejected, by hand or by autopilot) are recorded back
+  // into the page brains — the hook that worked, the topic that
+  // didn't — so the next script leans on what worked. Runs on every
+  // make (CLI, scheduler tick, first boot) and is idempotent: a
+  // draft is learned once, tracked in brains.learnedDraftIds. The
+  // brains are saved here because the CLI and the scheduler both
+  // call runMake without saving brains themselves.
+  const learnedOutcomes = applyOutcomeToBrains(state, brains);
+  if (learnedOutcomes.learned.length > 0) saveBrains(brains);
 
   let autopilotNote;
   if (state.autopilot) {
@@ -49,6 +60,7 @@ export async function runMake(state, config, brains = loadBrains()) {
     newDrafts,
     picked,
     repaired,
+    learned: learnedOutcomes,
     autopilotNote,
     nextPost: nextPostingTime(new Date(), config.postingTimes),
     date: new Date().toISOString().slice(0, 10),

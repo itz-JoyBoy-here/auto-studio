@@ -75,6 +75,46 @@ see feature 4), plus the next 5:
     controller that blocks posting a draft that fails review (missing
     hook/script/captions, unverified banned claim). Deterministic,
     in-app logic — no live API calls, no fake "AI API".
+12. **Permissions / least-access** (`src/permissions.js`, `GET
+    /api/permissions`, Permissions view) — declared scopes only:
+    `read:profile`, `read:posts`, `post:approved-reels`,
+    `youtube:view-channel`, `youtube:upload-shorts`. Never
+    `read:dm` / `send:message` / `comment` / `delete:video` — no code
+    implements them (pinned by a test that scans routes and exports).
+    Cross-posting enforces the post scope per connection.
+13. **Originality check** — the quality review blocks an empty script
+    or a script that only repeats the source title; every draft shows
+    its inspiration source ID in the UI ("inspiration only, topic +
+    shape borrowed, footage never copied").
+14. **Learning brains** (`src/brain.js` `learnFromOutcome` /
+    `applyOutcomeToBrains`) — every approve / post-now / reject is
+    learned into the page brain **immediately, in the same request**
+    (hook joins `hooksThatWorked`, rejected topic joins
+    `rejectedTopics`, capped at 10, deduped, never learned twice).
+    The Brains view shows the learned notes.
+15. **Multi-source collectors** — one daily run merges four labelled
+    example sources (`fixture`, `youtube-example`, `news-example`,
+    `reddit-example`; `src/collectors/multi.js`, `config.collector:
+    "multi"`). Every pick/draft records its `source` + `example: true`.
+    Set `config.collector` to a single name to run just that source.
+16. **Multi-page** — picks and drafts stay on their own page; the
+    Dashboard reports per-page counts (`perPage` in `GET
+    /api/dashboard`) and the Picks/Drafts views have a page-filter
+    dropdown.
+17. **YouTube Shorts upload settings** — every YouTube cross-post
+    record carries title, description, `visibility` (default
+    **unlisted**), `madeForKids: false`; editable via `PATCH
+    /api/posted/:id/youtube-settings` only while the record is
+    scheduled, locked (400) once simulated-posted.
+18. **Support** — via [GitHub Issues](https://github.com/itz-JoyBoy-here/auto-studio/issues)
+    (see Support below). No support email exists; the user's personal
+    email is never published.
+19. **Docker** — `Dockerfile` (Node 20 + FFmpeg in-image, non-root)
+    and `docker-compose.yml` (port 3000, named volume for `data/`,
+    `MODEL_API_KEY` passthrough). See "Docker" below.
+
+Full 26-item A–Z scan (Implemented / Partial / N/A, with the proving
+file or endpoint for each): [`docs/FEATURES.md`](docs/FEATURES.md).
 
 Evidence, how each works here, verification, and what's left:
 [`docs/FEATURES.md`](docs/FEATURES.md).
@@ -83,7 +123,7 @@ Evidence, how each works here, verification, and what's left:
 
 | Step | What happens |
 |---|---|
-| 1. Collect | A collector reads recent reels from the pages in your niche. v1 ships a fixture collector with example data — swap in a real one later. |
+| 1. Collect | Collectors read recent reels from the pages in your niche. v1 ships four labelled **example** collectors (fixture Instagram pages, example YouTube Shorts topics, example money news, example finance communities) merged into one run — swap in a real one later. Every item is labelled `example: true` with its source. |
 | 2. Score | Each reel is scored as `views / usual views` for its own page. Usual views = median of that page's recent reels. |
 | 3. Pick | Reels at or above the threshold (default **3.0x**) are picked, top 3 per day. Below threshold = skipped, and shown as skipped. |
 | 4. Draft | Each pick becomes a draft: topic, shape (Explainer / List / Story), duration, hook for the first 6 seconds — plus a script written in that page's style (see Brains) and a word-timed caption plan for 9:16. |
@@ -102,9 +142,13 @@ src/
   store.js         # JSON-file state (picks, drafts, approval streak)
   collectors/      # one module per source; register it in index.js
     index.js       # collector registry — add a source here, nowhere else
-    fixture.js     # example data collector (v1 default)
+    fixture.js     # example Instagram-niche pages (data/seed-reels.json)
+    youtube-example.js / news-example.js / reddit-example.js
+                   # labelled example topics (data/seed-*.json), no live fetching
+    multi.js       # merges config.collectors into one daily run
   picks.js         # the daily run: collect → score → pick → draft
-  brain.js         # per-page style profiles + shared designer brain (data/brains.json)
+  brain.js         # per-page style profiles + shared designer brain (data/brains.json) + learning from decisions
+  permissions.js   # least-access scopes model; never-list (no DM / no comments / no deletes)
   captions.js      # word-timed caption plan for a draft script (9:16, .srt-style)
   render.js        # burn a draft's caption plan into a real 1080x1920 MP4 (system ffmpeg; demo gradient background, NOT real footage)
   autopilot.js     # approval streak + autopilot gate — pure logic
@@ -138,8 +182,10 @@ Want to add a feature? Examples:
 | Method | Route | What it does |
 |---|---|---|
 | `GET` | `/api/status` | approval streak, autopilot state, posting times |
-| `GET` | `/api/picks` | today's picks (picked + skipped, with scores) |
-| `POST` | `/api/picks/run` | run today's pick (fixture data in v1) |
+| `GET` | `/api/picks` | today's picks (picked + skipped, with scores, source + example labels) |
+| `POST` | `/api/picks/run` | run today's pick (example data in v1, all four sources merged) |
+| `GET` | `/api/permissions` | least-access scopes: allowed, never, per-connection grants |
+| `PATCH` | `/api/posted/:id/youtube-settings` | edit a YouTube record's title/description/visibility/madeForKids — only while scheduled (400 once simulated-posted); default visibility unlisted |
 | `GET` | `/api/brains` | per-page style profiles + shared designer brain |
 | `GET` | `/api/drafts` | drafts waiting for your OK, each with its Muse quality verdict and lifecycle history |
 | `POST` | `/api/drafts/:id/approve` | approve a draft for the next posting time (blocked if it fails the quality review) |
@@ -248,13 +294,55 @@ by hours is skipped, not back-filled). Renders are still slow (~2x
 realtime) and still use the demo gradient background, not real footage.
 Fixture data only — no real collector or posting yet.
 
+## Docker
+
+```bash
+docker compose up -d    # build + start on http://localhost:3000
+docker compose down     # stop; the data volume is kept
+docker compose down -v  # stop AND delete the stored data
+```
+
+- Image: Node 20 (Alpine) with FFmpeg installed, so renders work
+  inside the container exactly as on the host; runs as the non-root
+  `node` user; `npm start` is the command; port 3000 exposed.
+- `data/` persists in the named volume `auto-studio-data` (state,
+  brains, connections, renders). On first use the volume is seeded
+  with the image's example seed files.
+- Env passthrough: `MODEL_API_KEY` (optional — enables the live Muse
+  provider; without it the in-app Muse logic runs), `MUSE_API_BASE_URL`,
+  `MUSE_MODEL`, `PORT` (host port, default 3000).
+- **Verification status (2026-12-08): the Docker files were NOT
+  verified by a real build/run on this VM — no Docker binary, no
+  daemon and no socket exist here, so `docker compose build/up` could
+  not run.** What was verified instead: `docker-compose.yml` parses
+  as valid YAML with the expected service, port mapping, volume and
+  env passthrough, and the Dockerfile copies only the app + seed
+  files. Treat the first real `docker compose up` as untested until
+  someone runs it on a machine with Docker.
+
+## Support
+
+- **Bugs, questions, ideas:** [GitHub Issues](https://github.com/itz-JoyBoy-here/auto-studio/issues)
+  — the project's issue tracker, in public.
+- **The code:** [github.com/itz-JoyBoy-here/auto-studio](https://github.com/itz-JoyBoy-here/auto-studio)
+  (MIT) — star it or send a pull request.
+- There is **no support email**. The project has no mailbox, and no
+  personal email is published here. Paid tool / waitlist: **N/A** —
+  this is an MIT open-source project, not a paid product; there is no
+  paywall and no waitlist, so none was built (see `docs/FEATURES.md`).
+
 ## Brains
 
 `src/brain.js` keeps one style profile per page (tone, formats, hooks
 that worked — seeded from the fixture pages) and one central designer
 brain (shared brand guidelines, formats, competitor notes). Drafts are
 written in the page's style inside those guidelines; edit
-`data/brains.json` to teach a page a new style. Note: "Brains" was
+`data/brains.json` to teach a page a new style. **Learning:** every
+decision you make on a draft (approve / post now / reject, by hand or
+by autopilot) is learned into that page's brain immediately — the hook
+joins `hooksThatWorked`, a rejected topic joins `rejectedTopics`
+(capped at 10, deduped, each draft learned once) — and the learned
+notes show in the Brains view. Note: "Brains" was
 reel-only evidence on Katran's side, not website-confirmed — see
 `docs/KATRAN_EVIDENCE.md`.
 

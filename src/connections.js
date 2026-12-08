@@ -33,6 +33,7 @@ import { randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PLATFORM_SCOPES } from "./permissions.js";
 
 const dataDir = join(dirname(fileURLToPath(import.meta.url)), "..", "data");
 const connectionsFile = join(dataDir, "connections.json");
@@ -77,6 +78,11 @@ export function newConnection({ platform, accountName, pageName }) {
     // real credential; never present it as one.
     token: simulatedToken(),
     tokenSimulated: true,
+    // Least-access scopes (src/permissions.js): an Instagram
+    // connection grants profile + recent posts + posting approved
+    // reels; a YouTube connection grants viewing the channel +
+    // uploading Shorts. Nothing else — never DM or comment access.
+    scopes: [...PLATFORM_SCOPES[platform]],
     createdAt: now,
     connectedAt: now,
     tokenDeletedAt: null,

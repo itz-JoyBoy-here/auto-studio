@@ -33,12 +33,33 @@ export function buildDashboard(state, config) {
   const postedCrossPosts = posted.filter((r) => r.status === "simulated-posted").length;
   const scheduledCrossPosts = posted.filter((r) => r.status === "scheduled").length;
 
+  // Per-page counts (multi-page support): picks and drafts broken
+  // down by page, so the Dashboard can show each page separately.
+  // A page appears here once it has a pick or a draft.
+  const perPage = {};
+  const pageEntry = (page) =>
+    (perPage[page] ??= { page, picks: 0, picked: 0, drafts: 0, waiting: 0, approved: 0, posted: 0, rejected: 0 });
+  for (const p of picks) {
+    const entry = pageEntry(p.page ?? "unknown");
+    entry.picks += 1;
+    if (p.status === "picked") entry.picked += 1;
+  }
+  for (const d of drafts) {
+    const entry = pageEntry(d.page ?? "unknown");
+    entry.drafts += 1;
+    if (d.status === "waiting") entry.waiting += 1;
+    else if (d.status === "approved") entry.approved += 1;
+    else if (d.status === "posted-now") entry.posted += 1;
+    else if (d.status === "rejected") entry.rejected += 1;
+  }
+
   const dashboard = {
     // Real counts from state.
     picksToday: picks.filter((p) => p.status === "picked").length,
     picksSkipped: picks.filter((p) => p.status === "skipped").length,
     draftsByStatus,
     draftsTotal: drafts.length,
+    perPage,
     inProduction,
     scheduled,
     scheduledCrossPosts,

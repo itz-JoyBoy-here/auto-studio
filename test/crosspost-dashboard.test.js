@@ -115,12 +115,12 @@ test("dashboard counts come from a known state, views are labelled example", asy
   createCrossPostsForDraft(state, draft, { scheduledFor: null, connections: [] });
   const d = buildDashboard(state, config);
   assert.equal(d.picksToday, 3);
-  assert.equal(d.picksSkipped, 3);
+  assert.equal(d.picksSkipped, 16); // multi-source run: 19 reels scored, 3 picked
   assert.deepEqual(d.draftsByStatus, { waiting: 2, approved: 0, "posted-now": 1, rejected: 0 });
   assert.equal(d.postedCrossPosts, 2);
   assert.equal(d.draftsTotal, 3);
   assert.equal(d.example, true);
-  assert.equal(d.perReelViews.length, 6);
+  assert.equal(d.perReelViews.length, 19); // one per scored reel, all four example sources
   assert.ok(d.perReelViews.every((r) => r.example === true));
   assert.equal(d.perReelViews[0].views, 52000); // fixture example views
   assert.match(d.insights, /3 picks today/);

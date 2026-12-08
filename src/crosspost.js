@@ -33,7 +33,64 @@
 
 import { platformCopy } from "./muse-ai.js";
 import { postablePlatforms, PLATFORMS } from "./connections.js";
+import { assertScope } from "./permissions.js";
 import { addHistory } from "./lifecycle.js";
+
+// --- YouTube Shorts upload settings (per-draft, on the YouTube
+// cross-post record) ---
+//
+// Katran evidence (privacy policy, "YouTube", fetched 2026-12-08):
+// approved reels are "uploaded as YouTube Shorts on your channel
+// with the title, description, visibility and audience setting you
+// choose (scheduled and autopilot uploads use your saved visibility)".
+// Visibility defaults to "unlisted" here — the Unlisted-first rule:
+// nothing goes public until its checks are clean. The upload itself
+// stays simulated — no real upload exists in this project.
+
+export const YOUTUBE_VISIBILITIES = ["unlisted", "public", "private"];
+export const DEFAULT_YOUTUBE_VISIBILITY = "unlisted";
+
+export function defaultYouTubeSettings(copy) {
+  return {
+    title: copy?.title ?? "",
+    description: copy?.description ?? "",
+    visibility: DEFAULT_YOUTUBE_VISIBILITY,
+    madeForKids: false,
+  };
+}
+
+export function validateYouTubeSettings(patch) {
+  if (patch.visibility !== undefined && !YOUTUBE_VISIBILITIES.includes(patch.visibility)) {
+    return { ok: false, error: `Unknown visibility "${patch.visibility}" — use unlisted, public or private.` };
+  }
+  if (patch.madeForKids !== undefined && typeof patch.madeForKids !== "boolean") {
+    return { ok: false, error: "madeForKids must be true or false." };
+  }
+  if (patch.title !== undefined && typeof patch.title !== "string") {
+    return { ok: false, error: "title must be a string." };
+  }
+  if (patch.description !== undefined && typeof patch.description !== "string") {
+    return { ok: false, error: "description must be a string." };
+  }
+  return { ok: true };
+}
+
+// Update a YouTube cross-post record's upload settings BEFORE it is
+// posted. Only while status is "scheduled" — once simulated-posted
+// the settings are locked (refuse). Returns { ok, record } or
+// { ok: false, error }. Pure: mutates the record in place.
+export function updateYouTubeSettings(record, patch) {
+  if (!record || record.platform !== "youtube") {
+    return { ok: false, error: "Only a YouTube cross-post record has upload settings." };
+  }
+  if (record.status !== "scheduled") {
+    return { ok: false, error: `YouTube settings can only change while the upload is scheduled — this record is ${record.status}.` };
+  }
+  const valid = validateYouTubeSettings(patch ?? {});
+  if (!valid.ok) return valid;
+  record.settings = { ...(record.settings ?? defaultYouTubeSettings(record.copy)), ...patch };
+  return { ok: true, record };
+}
 
 export function ensurePosted(state) {
   if (!Array.isArray(state.posted)) state.posted = [];
@@ -76,6 +133,31 @@ export function createCrossPostsForDraft(state, draft, { scheduledFor = null, co
         simulated: true,
         createdAt: now,
       };
+      if (platform === "youtube") record.settings = defaultYouTubeSettings(copy);
+      posted.push(record);
+      created.push(record);
+      continue;
+    }
+    // Least-access scope check: a connected account without the
+    // platform's post scope yields a skipped record with the reason,
+    // never a post — even though the connection is "connected".
+    const conn = connections.find((c) => c.platform === platform);
+    const scope = assertScope(conn, platform);
+    if (!scope.ok) {
+      const record = {
+        id: `post-${draft.id}-${platform}`,
+        draftId: draft.id,
+        title: draft.title,
+        platform,
+        status: "skipped",
+        reason: scope.reason,
+        scheduledFor: scheduledFor ?? null,
+        postedAt: null,
+        copy,
+        simulated: true,
+        createdAt: now,
+      };
+      if (platform === "youtube") record.settings = defaultYouTubeSettings(copy);
       posted.push(record);
       created.push(record);
       continue;
@@ -94,6 +176,7 @@ export function createCrossPostsForDraft(state, draft, { scheduledFor = null, co
       simulated: true,
       createdAt: now,
     };
+    if (platform === "youtube") record.settings = defaultYouTubeSettings(copy);
     posted.push(record);
     created.push(record);
   }

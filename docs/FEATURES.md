@@ -112,10 +112,30 @@ card and shows each draft's style tone. Served at `GET /api/brains`.
 returns 4 designer guidelines and both pages; drafts carry scripts of 184–237
 chars.
 
-**Not built yet:** real learning — the brains are seeded static JSON, not a
-system that learns from what goes viral. Scripts are deterministic templates
-(outlines with the pick's real hook/title slotted in), not finished generated
-prose.
+**Built 2026-12-08 — learning brains (was "not built yet").**
+`src/brain.js` `learnFromOutcome` / `applyOutcomeToBrains`, wired into
+the shared make flow (`src/make-flow.js` `runMake`) AND into the
+server's decision routes (`src/server.js` `learnFromDecisions`, called
+after every successful approve / post-now / reject and autopilot
+approve-next, plus the scheduler tick). Learning is immediate at
+decision time: the approve response carries `learned: [draftId]`, and
+the next `GET /api/brains` already shows the note. Positive decisions
+record the hook in `hooksThatWorked` (cap 10, deduped) with a note
+(`"Approved 2026-12-08: hook '…' worked (5.2x), Explainer format."`);
+rejections record the title in `rejectedTopics` (cap 10, deduped).
+Each draft is learned once (`learnedDraftIds`) — a reject of an
+already-learned draft learns nothing. The Brains view shows the
+learned notes and rejected topics per page.
+
+**Verified:** `test/brain-learning.test.js` (next-run learning) +
+`test/learning-decision.test.js` (decision-time learning, incl.
+already-learned idempotency); live server check — approve →
+`learned: ["draft-@financewala:salary"]` and `GET /api/brains`
+immediately shows `"Approved 2026-12-08: hook 'Your salary didn't
+shrink. Your money did.' worked (5.2x), Explainer format."`; post-now
+learned the same way. Scripts are still deterministic templates
+(outlines with the pick's real hook/title slotted in), not finished
+generated prose.
 
 ## 4. Captions burned in (word-timed, 9:16)
 
@@ -633,8 +653,10 @@ easy / medium / needs-the-user.
 - **Data deletion / Connections page / least-access permissions** —
   Connections and data deletion done 2026-12-08 (simulated tokens,
   immediate token deletion on disconnect, confirmation-code deletion
-  flow). Least-access permissions are N/A until real accounts exist —
-  there are no real permissions to scope.
+  flow). Least-access permissions done 2026-12-08 (`src/permissions.js`,
+  `GET /api/permissions`, Permissions view; no-DM guarantee pinned by
+  test). Honest limit: scopes are declared on simulated connections —
+  there are no real accounts, so no real OAuth scopes exist to grant.
 - **Posted page** — done 2026-12-08 as simulated cross-post records;
   no real links, because nothing is really posted.
 - **Quality controller** — done 2026-12-08 in the Muse AI layer
@@ -734,3 +756,252 @@ served UI; render frames inspected by eye.
 - The live Chrome check on the user's own machine is the parent agent's
   job — this verification used curl + the served UI on the dev VM, not a
   live browser.
+
+## Batch 2026-12-08 — governance + learning/sources (verifier pass)
+
+Two build workers finished with uncommitted changes; the verifier
+closed the gaps, applied the UI patch, and verified everything below
+before committing. Evidence quotes are from the live server run and
+the test suite on 2026-12-08.
+
+### 11. Permissions / least-access + no-DM guarantee
+
+**Katran evidence (website-confirmed)** — homepage, "What Katran does
+on your account":
+
+> "Katran asks for the least access it needs, and you can remove it at any time."
+
+Privacy policy: "We don't read your direct messages, we don't send
+messages or comments as you, and we don't sell or share your data with
+advertisers." YouTube (privacy): "You give Katran two permissions: to
+view your YouTube account and to upload videos."
+
+**How it works in auto-studio:** `src/permissions.js` is the single
+source of truth. Allowed: `read:profile`, `read:posts`,
+`post:approved-reels`, `youtube:view-channel`,
+`youtube:upload-shorts`. Never: `read:dm`, `send:message`, `comment`,
+`delete:video` — no code implements them, and
+`test/permissions.test.js` pins that by scanning the source for
+`/api/messages|comments|dm` routes and `sendMessage|readDM|postComment`
+exports. Per-connection scopes (`scopesForConnection`,
+`canPostTo`/`assertScope`) are enforced in `src/crosspost.js` — a
+connected account without the post scope gets a `skipped` record,
+never a post. `GET /api/permissions` + the Permissions view show the
+allowed list, the never list, and each connection's grants.
+
+**Verified:** live server check — `GET /api/permissions` returns
+`allowed: [read:profile, read:posts, post:approved-reels,
+youtube:view-channel, youtube:upload-shorts]` and `never: [read:dm,
+send:message, comment, delete:video]`; 39 governance-subset tests
+pass, full suite 153 pass.
+
+### 12. Originality check
+
+**How it works in auto-studio:** `src/muse-ai.js` `qualityReview`
+blocks (hard block, no override) an empty script or a script that
+only repeats the source title — "Script only repeats the source title
+— no added beats, no original content." The verdict carries
+`originality: { pass, sourceId, sourceUrl?, inspirationOnly: true }`
+and the Drafts view shows the inspiration source ID on every draft:
+"inspiration only, topic + shape borrowed, footage never copied."
+
+**Verified:** governance-subset tests pass; live drafts show
+`quality.originality.pass` with the pick id as `sourceId`.
+
+### 13. YouTube Shorts upload settings
+
+**How it works in auto-studio:** `src/crosspost.js` —
+`defaultYouTubeSettings` on every YouTube cross-post record: title +
+description from the platform copy, `visibility: "unlisted"` (default),
+`madeForKids: false`. `PATCH /api/posted/:id/youtube-settings`
+(`src/server.js`) edits title/description/visibility/madeForKids
+only while the record is `scheduled`; once simulated-posted the
+settings lock (400). The Posted view has an edit form per scheduled
+YouTube record, showing "Editable only while scheduled — locked once
+posted. Default visibility is unlisted (Unlisted-first)."
+
+**Verified:** live server check — approve created a YouTube record
+with `visibility: "unlisted", madeForKids: false`; PATCH while
+scheduled → `visibility: "public", madeForKids: true`; PATCH after
+post-now → `{"ok":false,"error":"YouTube settings can only change
+while the upload is scheduled — this record is simulated-posted."}`.
+
+### 14. Multi-source collectors
+
+**How it works in auto-studio:** `src/collectors/multi.js` merges the
+collectors in `config.collectors` — `fixture`, `youtube-example`,
+`news-example`, `reddit-example` (`src/collectors/youtube-example.js`,
+`news-example.js`, `reddit-example.js` + `data/seed-youtube.json`,
+`seed-news.json`, `seed-reddit.json`). Every one is example-only
+(`example: true`, source-stamped, no live fetching). Picks and drafts
+record `source` + `example`. Backwards compatible: set
+`config.collector` to a single name (e.g. `"fixture"`) and only that
+source runs.
+
+**Verified:** live first-boot make — 19 picks (3 picked, 16 skipped)
+across 8 pages and all four sources
+(`fixture, news-example, reddit-example, youtube-example`); every pick
+`example: true`.
+
+### 15. Multi-page
+
+**How it works in auto-studio:** `src/dashboard.js` `perPage` —
+picks/drafts broken down by page (`GET /api/dashboard`); picks stay on
+their own page (`src/picks.js`, pick ids namespaced `<page>:<reel>`).
+UI patch (from `docs/UI-PATCH-multi-page.md`, applied by the verifier
+to `public/`): a Page filter dropdown on Picks (`#picks-page-filter`)
+and Drafts (`#drafts-page-filter`), options rebuilt from the loaded
+items, and a "Per page" counts list on the Dashboard
+(`public/app.js` `loadDashboard`).
+
+**Verified:** live — `GET /api/dashboard` `perPage` has 8 pages
+(`@financewala`, `@wealthwisdom`, `@paisaplan`, `@etmoneydesk`,
+`@reddit-indiainvestments`, `@livemintmoney`,
+`@reddit-personalfinance`, `@moneymind`); the served `/` contains
+both filter selects and the served `app.js` contains the "Per page"
+rendering.
+
+### 16. Hooks in the first 6 seconds (verified live)
+
+**How it works in auto-studio:** `src/captions.js`
+`hookInFirstSeconds(plan, hook)` + `buildCaptionPlan` (compresses a
+long hook's timing to fit 0–6s) + `ensureHookFirstPlan` (used by
+`src/picks.js` and `src/draft-repair.js`, so every draft's plan opens
+with the hook inside the first 6 seconds).
+
+**Verified:** live data — all 3 fresh drafts pass:
+`draft-@financewala:salary hook-in-6s: true` (first line
+`0–3.78s "Your salary didn't shrink. Your"`),
+`draft-@wealthwisdom:salary-tax hook-in-6s: true` (first line
+`0–4.13s "Your hike went up. Your"`),
+`draft-@financewala:503020 hook-in-6s: true` (first line
+`0–3.33s "50% needs. 30% wants. 20%"`).
+
+### 17. Paid tool / waitlist — N/A (decision, not a build)
+
+The project is MIT open source. A paywall or waitlist was **not
+built**, deliberately: there is nothing to pay for and nobody waiting
+for access. The honest equivalent is a link to the GitHub repo
+(star / contribute) in the README and the Support section — no payment
+flow, no waitlist form, no fake "Pro" tier.
+
+### 18. Support — GitHub Issues (decision)
+
+Support is via [GitHub Issues](https://github.com/itz-JoyBoy-here/auto-studio/issues),
+linked from a Support card in the UI (Connections view) and the footer
+and README. **No support email was invented and the user's personal
+email is not published anywhere** — the project has no mailbox, so
+Issues is the only real route.
+
+### 19. Docker
+
+`Dockerfile` (Node 20 Alpine, FFmpeg installed in-image so renders
+work inside the container, non-root `node` user, `npm start`, port
+3000, `data/` volume), `docker-compose.yml` (service `auto-studio`,
+`3000:3000`, named volume `auto-studio-data`, env passthrough for
+`MODEL_API_KEY` / `PORT` / `MUSE_API_BASE_URL` / `MUSE_MODEL`),
+`.dockerignore` (`.git`, `node_modules`, runtime state files — seed
+files are NOT ignored, the image needs them).
+
+**Verification — honest:** Docker is **not available on this VM**
+(no `docker` binary, no `podman`, no `/var/run/docker.sock`), so no
+build, run, curl-into-container or in-container render was performed
+and none is claimed. What was verified: `docker-compose.yml` parses
+as valid YAML (service `auto-studio`, port `${PORT:-3000}:3000`,
+volume `auto-studio-data`, env passthrough) and the Dockerfile copies
+only the app + seed files. The first real `docker compose up` on a
+machine with Docker is still untested.
+
+## 26-item feature scan (2026-12-08, complete)
+
+Every A–Z item, checked against the code. Status: Implemented /
+Partial (built, honestly limited) / N/A (with reason) / Not built.
+
+| # | Item | Status | Proving file / endpoint |
+|---|---|---|---|
+| 1 | Approval gate | Implemented | `src/picks.js` (drafts `waiting`), `POST /api/drafts/:id/approve\|post-now\|reject`, quality gate blocks with reasons, no `force` |
+| 2 | Autopilot | Implemented | `src/autopilot.js` (locked until 10 in a row, reject resets), `POST /api/autopilot/toggle`, `POST /api/autopilot/approve-next`, `src/scheduler.js` |
+| 3 | Brains | Implemented | `src/brain.js`, `GET /api/brains`, Brains view |
+| 4 | Captions | Implemented | `src/captions.js` + `src/render.js`, `POST /api/drafts/:id/render` → real 1080x1920 MP4 (demo gradient background, labelled) |
+| 5 | Muse make | Implemented | `src/make-flow.js` `runMake`, `npm run make`, first-boot make in `src/server.js` |
+| 6 | Connections | Partial | `src/connections.js`, `GET/POST /api/connections`, pause/resume/disconnect-deletes-token — simulated only, no real OAuth |
+| 7 | Cross-posting | Partial | `src/crosspost.js`, `state.posted[]`, per-platform Muse copy — simulated records only, nothing really uploaded |
+| 8 | Dashboard | Implemented | `src/dashboard.js`, `GET /api/dashboard` (real counts; per-reel views labelled example, never real analytics) |
+| 9 | Data deletion | Partial | `src/data-deletion.js`, request/check/confirm with `KAT-…` code, 30-day expiry — email route is a documented process only, no mailbox; no Facebook-removal webhook |
+| 10 | Draft lifecycle | Implemented | `src/lifecycle.js`, `GET /api/drafts/:id/history`, double-post guard (non-waiting → 400, `hasPosted` → 400) |
+| 11 | Hooks / captions style | Implemented | `src/captions.js` `hookInFirstSeconds` + `ensureHookFirstPlan`; live: every draft's hook in first 6s |
+| 12 | Idea picks | Implemented | `src/picks.js` + `src/scoring.js` (views/usual views, 3.0x threshold, top 3/day), `GET /api/picks` |
+| 13 | Least-access | Implemented | `src/permissions.js`, `GET /api/permissions`, Permissions view; scopes enforced in `src/crosspost.js` |
+| 14 | Learning brains | Implemented | `src/brain.js` `learnFromOutcome`/`applyOutcomeToBrains`, learned at decision time in `src/server.js` (see §3 update + batch §11–13 above) |
+| 15 | Multi-page | Implemented | `src/dashboard.js` `perPage`, page filters in `public/app.js` / `public/index.html` |
+| 16 | Multi-source | Implemented | `src/collectors/multi.js`, `config.collector: "multi"`, four example collectors; `source` + `example` on every pick/draft |
+| 17 | No-DM | Implemented | `src/permissions.js` never-list; `test/permissions.test.js` scans routes/exports for any DM/comment implementation |
+| 18 | Originality | Implemented | `src/muse-ai.js` `qualityReview` originality check (blocks empty / title-only scripts); inspiration ID shown on drafts |
+| 19 | Paid / waitlist | N/A | MIT open-source project — no paywall or waitlist; repo link is the honest equivalent (see batch §17) |
+| 20 | Posted page | Partial | `GET /api/posted`, Posted view — simulated records only, no real links (nothing really posted) |
+| 21 | Posting times | Implemented | `config.postingTimes` `["13:00","19:30"]`, `nextPostingTime`, week view, scheduler slots |
+| 22 | Post-now / approve / reject | Implemented | `src/autopilot.js` `applyDraftDecision`, the three `POST /api/drafts/:id/…` routes |
+| 23 | Quality controller | Implemented | `src/muse-ai.js` `qualityReview` (hard blocks: missing hook/script/captions, banned unverified claims; duration 45–60s is a warning only, pinned by tests) |
+| 24 | Scripts | Implemented | `src/brain.js` `writeScript` (deterministic template in the page's style) — templates, not finished generated prose |
+| 25 | Support | Implemented | GitHub Issues link in UI (Support card + footer) and README; no invented support email |
+| 26 | YouTube upload | Partial | `src/crosspost.js` YouTube settings (default unlisted, `madeForKids: false`, `PATCH /api/posted/:id/youtube-settings`, locked once posted) + `youtube:upload-shorts` scope — simulated only, no real upload |
+
+Nothing is marked "Not built": the items that cannot be real yet
+(real collectors, real posting, real footage, real analytics, real
+OAuth, live Muse API key) are Partial with the simulated boundary
+stated, and paid/waitlist is the single N/A with its reason.
+
+## Verification summary — governance + learning/sources batch (2026-12-08)
+
+- `npm test`: **153 pass, 0 fail** (149 before this pass: 148 pass + 1
+  stale dashboard test expecting fixture-only counts — fixed to the
+  multi-source reality, 19 picks / 3 picked / 16 skipped; + 4 new
+  decision-time learning tests in `test/learning-decision.test.js`).
+- Fresh-state live pass with `npm start` only: first boot — "First boot
+  — ran Muse make: 3 new drafts"; `/api/status` streak 0/10, autopilot
+  off, next post 13:00; `/api/picks` 19 picks, 4 sources, all
+  `example: true`, 8 pages; `/api/dashboard` `perPage` 8 pages.
+- Learning at decision time (live): approve →
+  `learned: ["draft-@financewala:salary"]`, `GET /api/brains`
+  immediately shows `"Approved 2026-12-08: hook 'Your salary didn't
+  shrink. Your money did.' worked (5.2x), Explainer format."`;
+  post-now learned the same way.
+- YouTube settings (live): default `unlisted` / `madeForKids: false`;
+  PATCH while scheduled → public + madeForKids true; PATCH once
+  simulated-posted → 400, settings locked.
+- Permissions (live): allowed 5 scopes, never 4 scopes, as listed in
+  §11 above.
+- Hooks (live): all 3 drafts' hooks inside the first 6 seconds (see
+  §16 above).
+- Render (live): `POST /api/drafts/draft-@financewala:503020/render`
+  → 202, `renderStatus: done` after ~60s;
+  `data/renders/draft-@financewala:503020.mp4` — ffprobe 1080x1920,
+  28.000000s, 254,483 bytes. Frames inspected by eye: 2s — "50%
+  needs. 30% wants. 20%", 9s — "The 50/30/20 rule in 30" — both
+  white on black box, bottom-centre, fully readable, on the demo
+  gradient background.
+- UI served: `/` → 200; both page-filter selects and the GitHub
+  Issues support link present in the served HTML; "Per page" rendering
+  present in the served `app.js`.
+- Zero "Claude" wording in new code/docs (grep over `src/ public/
+  test/ README.md docs/LOCAL_SETUP.md Dockerfile docker-compose.yml`
+  — only labelled Katran evidence quotes in `docs/FEATURES.md`
+  mention it). Every simulated/example item labelled in code, API,
+  UI and docs.
+- Docker: files added, NOT verified by a run (no Docker on this VM —
+  see §19 above).
+- State left clean: fresh `npm run make` — 3 waiting drafts, streak 0,
+  autopilot off, 0 posted. No server left running (port 3000 free).
+  No data/ or rendered videos committed.
+
+## Remaining honest limits (2026-12-08)
+
+- No live Muse API connected (no key); in-app Muse logic only.
+- No real OAuth, real posting, real collectors, real footage, real
+  analytics — all simulated/example and labelled.
+- Scheduler is in-process (only runs while the server runs); render is
+  slow (~2x realtime) and uses the demo gradient background.
+- Docker files are untested by a real build/run (no Docker on this VM).
+- The live Chrome check on the user's own machine is the parent
+  agent's job — this verification used curl + the served UI on the dev
+  VM, not a live browser.

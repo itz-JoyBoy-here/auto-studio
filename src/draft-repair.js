@@ -9,7 +9,7 @@
 // fresh make run would have attached. Pure over the draft object
 // (plus brains); the caller owns saving state.
 import { getPageBrain, writeScript } from "./brain.js";
-import { buildCaptionPlan } from "./captions.js";
+import { ensureHookFirstPlan } from "./captions.js";
 import { addHistory } from "./lifecycle.js";
 
 // A draft needs repair when it is missing anything the quality
@@ -47,7 +47,10 @@ export function regenerateDraft(draft, brains) {
   const pageBrain = getPageBrain(brains, pick.page);
   const script = writeScript(pick, pageBrain, brains?.designer);
   const durationS = Math.max(1, Number(draft.durationS) || 30);
-  const captions = buildCaptionPlan({ hook: pick.hook, text: script.text }, durationS);
+  // ensureHookFirstPlan, not buildCaptionPlan directly: the rebuilt
+  // plan must open with the hook inside the first 6 seconds, the
+  // same guarantee a fresh daily run gives (see src/captions.js).
+  const captions = ensureHookFirstPlan({ hook: pick.hook, text: script.text }, durationS);
 
   draft.script = script.text;
   draft.beats = script.beats;

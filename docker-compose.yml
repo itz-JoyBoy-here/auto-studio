@@ -1,0 +1,28 @@
+# picks-studio — one service, one named volume for its data.
+#   docker compose up -d        # build + start on http://localhost:3000
+#   docker compose down         # stop; the data volume is kept
+#   docker compose down -v      # stop AND delete the stored data
+# Env: MODEL_API_KEY enables the live Muse provider (optional —
+# without it the app runs its in-app Muse logic, exactly as on the
+# host); PORT changes the host port mapping via ${PORT:-3000}.
+services:
+  auto-studio:
+    build: .
+    image: picks-studio:latest
+    container_name: auto-studio
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      PORT: "3000"
+      MODEL_API_KEY: "${MODEL_API_KEY:-}"
+      MUSE_API_BASE_URL: "${MUSE_API_BASE_URL:-}"
+      MUSE_MODEL: "${MUSE_MODEL:-}"
+    volumes:
+      # Named volume: on first use Docker copies the image's
+      # /app/data (the example seed files) into it, then state,
+      # brains, connections and renders persist across restarts.
+      - auto-studio-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  auto-studio-data:

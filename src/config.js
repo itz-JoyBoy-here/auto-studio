@@ -15,7 +15,15 @@ export const config = {
   schedulerIntervalMs: 60000,
   // Which collector to use. See src/collectors/index.js — register a new
   // one there and change this name, nothing else.
-  collector: "fixture",
+  // "multi" merges every collector in `collectors` below into one
+  // daily run (src/collectors/multi.js). Backwards compatible: set
+  // this to any single collector name (e.g. "fixture") and only that
+  // source runs — the `collectors` list is ignored then.
+  collector: "multi",
+  // The sources the "multi" collector merges, in order. Every one is
+  // an EXAMPLE collector (labelled example seed data, no live
+  // fetching) — see src/collectors/index.js for what each source is.
+  collectors: ["fixture", "youtube-example", "news-example", "reddit-example"],
   // How many approvals in a row unlock autopilot.
   autopilotUnlockStreak: 10,
   port: Number(process.env.PORT || 3000),

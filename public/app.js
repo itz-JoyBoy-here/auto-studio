@@ -6,8 +6,10 @@
 // view's data; #hash deep-links (e.g. #drafts) work on load and via
 // back/forward. refresh() still reloads everything, for after an action.
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["dashboard", "picks", "drafts", "posted", "brains", "connections"];
+const VIEWS = ["dashboard", "picks", "drafts", "posted", "brains", "connections", "permissions"];
 let currentView = "dashboard";
+let picksPageFilter = "all";
+let draftsPageFilter = "all";
 
 async function api(path, method = "GET", body) {
   const res = await fetch(path, {
@@ -108,6 +110,8 @@ async function loadDashboard() {
     streak <strong>${d.approvalStreak}/${d.autopilotUnlockStreak}</strong> ·
     autopilot <strong>${d.autopilot ? "on" : "off"}</strong></p>
     <p class="muted">Muse: ${esc(d.insights ?? "")}</p>
+    <h3>Per page</h3>
+    <ul>${Object.values(d.perPage ?? {}).map((pg) => `<li><strong>${esc(pg.page)}</strong> — ${pg.picked} picked of ${pg.picks} ideas · ${pg.drafts} draft${pg.drafts === 1 ? "" : "s"} (${pg.waiting} waiting, ${pg.approved} approved, ${pg.posted} posted, ${pg.rejected} rejected)</li>`).join("") || `<li class="muted">No picks yet.</li>`}</ul>
     <h3>Per-reel views <span class="muted">— example / fixture views, not real analytics</span></h3>
     <ul>${(d.perReelViews ?? []).map((r) => `<li>${esc(r.title)} — ${esc(r.page)}: ${r.views ?? "—"} example views, ${r.score}x (${r.status})</li>`).join("")}</ul>`;
 }
@@ -154,6 +158,23 @@ async function loadConnections() {
     }));
 }
 
+async function loadPermissions() {
+  // Permissions: least-access scopes — what the app can do, what it
+  // never does, and each connection's granted scopes.
+  const p = await api("/api/permissions");
+  $("permissions").innerHTML = `
+    <p>${esc(p.guarantee ?? "")}</p>
+    <h3>Allowed</h3>
+    <ul>${(p.allowed ?? []).map((s) => `<li><strong>${esc(s.label)}</strong> <code>${esc(s.scope)}</code> — ${esc(s.detail)}</li>`).join("")}</ul>
+    <h3>Never — this app does not do these, and never asks for them</h3>
+    <ul>${(p.never ?? []).map((s) => `<li><strong>${esc(s.label)}</strong> <code>${esc(s.scope)}</code> — ${esc(s.detail)}</li>`).join("")}</ul>
+    <h3>Per connection</h3>
+    ${(p.connections ?? []).length
+      ? `<ul>${p.connections.map((c) => `<li><strong>${esc(c.platform)} — ${esc(c.accountName)}</strong> (${esc(c.status)}) — scopes: ${(c.scopes ?? []).map((s) => `<code>${esc(s)}</code>`).join(", ") || "none"}${c.canPost ? "" : " · cannot post"}${c.tokenDeleted ? " · token deleted" : ""}</li>`).join("")}</ul>`
+      : `<p class="muted">No connections yet — both platforms post as simulated until one is added.</p>`}
+    <p class="muted small">Simulated connections — no real OAuth; scopes are declared on simulated connections, never real credentials.</p>`;
+}
+
 async function loadPosted() {
   // Posted: simulated cross-post records, one per platform.
   const postedRes = await api("/api/posted");
@@ -166,15 +187,55 @@ async function loadPosted() {
           <p>${esc(r.platform)} — <strong>${esc(r.status)}</strong>${r.scheduledFor ? ` · scheduled for ${esc(r.scheduledFor)}` : ""}${r.postedAt ? ` · posted ${new Date(r.postedAt).toLocaleString()}` : ""}${r.reason ? ` · ${esc(r.reason)}` : ""}</p>
           <p class="muted small">Simulated — nothing was really uploaded.</p>
           ${r.copy ? `<details><summary>${esc(r.platform)} copy (Muse)</summary><p>${esc(r.copy.caption ?? r.copy.description ?? "")}</p></details>` : ""}
+          ${r.platform === "youtube" && r.settings ? `
+            <div class="yt-settings">
+              <h4>YouTube Shorts settings <span class="muted small">— simulated upload</span></h4>
+              <p class="small">Title: ${esc(r.settings.title)}<br>
+              Visibility: <strong>${esc(r.settings.visibility)}</strong> · Audience: ${r.settings.madeForKids ? "made for kids" : "not made for kids"}</p>
+              ${r.settings.description ? `<details><summary>Description</summary><p class="small">${esc(r.settings.description)}</p></details>` : ""}
+              ${r.status === "scheduled" ? `
+                <form class="inline-form yt-edit" data-yt-edit="${esc(r.id)}">
+                  <select data-yt-visibility aria-label="Visibility">
+                    ${["unlisted", "public", "private"].map((v) => `<option value="${v}"${r.settings.visibility === v ? " selected" : ""}>${v}</option>`).join("")}
+                  </select>
+                  <label class="small"><input type="checkbox" data-yt-kids${r.settings.madeForKids ? " checked" : ""}> Made for kids</label>
+                  <input type="text" data-yt-title value="${esc(r.settings.title)}" aria-label="YouTube title">
+                  <button type="submit" class="secondary">Save YouTube settings</button>
+                </form>
+                <p class="muted small">Editable only while scheduled — locked once posted. Default visibility is unlisted (Unlisted-first).</p>`
+              : `<p class="muted small">Settings locked — this record is ${esc(r.status)}.</p>`}
+            </div>` : ""}
         </div>
       </div>`).join("")
     : `<p class="muted">Nothing posted yet.</p>`;
+
+  document.querySelectorAll("[data-yt-edit]").forEach((f) =>
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = f.dataset.ytEdit;
+      const body = {
+        visibility: f.querySelector("[data-yt-visibility]").value,
+        madeForKids: f.querySelector("[data-yt-kids]").checked,
+        title: f.querySelector("[data-yt-title]").value,
+      };
+      const res = await api(`/api/posted/${encodeURIComponent(id)}/youtube-settings`, "PATCH", body);
+      if (res.error) alert(res.error);
+      refresh();
+    }));
 }
 
 async function loadPicks() {
   const picksRes = await api("/api/picks");
-  $("picks").innerHTML = picksRes.picks.length
-    ? picksRes.picks.map((p) => `
+  const allPicks = picksRes.picks ?? [];
+  const pages = [...new Set(allPicks.map((p) => p.page))].sort();
+  const filter = $("picks-page-filter");
+  filter.innerHTML =
+    `<option value="all">All pages</option>` +
+    pages.map((pg) => `<option value="${esc(pg)}"${picksPageFilter === pg ? " selected" : ""}>${esc(pg)}</option>`).join("");
+  filter.onchange = () => { picksPageFilter = filter.value; loadPicks(); };
+  const picks = picksPageFilter === "all" ? allPicks : allPicks.filter((p) => p.page === picksPageFilter);
+  $("picks").innerHTML = picks.length
+    ? picks.map((p) => `
       <div class="pick">
         <div class="score">${p.score}x</div>
         <div>
@@ -189,14 +250,23 @@ async function loadPicks() {
 
 async function loadDrafts() {
   const [status, draftsRes] = await Promise.all([api("/api/status"), api("/api/drafts")]);
-  $("drafts").innerHTML = draftsRes.drafts.length
-    ? draftsRes.drafts.map((d) => `
+  const allDrafts = draftsRes.drafts ?? [];
+  const pages = [...new Set(allDrafts.map((d) => d.page))].sort();
+  const filter = $("drafts-page-filter");
+  filter.innerHTML =
+    `<option value="all">All pages</option>` +
+    pages.map((pg) => `<option value="${esc(pg)}"${draftsPageFilter === pg ? " selected" : ""}>${esc(pg)}</option>`).join("");
+  filter.onchange = () => { draftsPageFilter = filter.value; loadDrafts(); };
+  const drafts = draftsPageFilter === "all" ? allDrafts : allDrafts.filter((d) => d.page === draftsPageFilter);
+  $("drafts").innerHTML = drafts.length
+    ? drafts.map((d) => `
       <div class="draft">
         <h3>${esc(d.title)}</h3>
         <p>${esc(d.shape)}, ${d.durationS} seconds · ${d.score}x${d.page ? ` · ${esc(d.page)}` : ""}</p>
         <p class="muted">Hook: “${esc(d.hook)}”</p>
         ${d.style ? `<p class="muted small">Style: ${esc(d.style.tone)}</p>` : ""}
         ${d.quality ? `<p class="small">Quality (Muse): <strong>${esc(d.quality.verdict)}</strong> — ${esc(d.quality.verdictLine)}${d.quality.blocked ? " Posting is blocked." : ""}</p>` : ""}
+        ${d.quality?.originality ? `<p class="small">Inspiration: ${d.quality.originality.sourceUrl ? `<a href="${esc(d.quality.originality.sourceUrl)}">${esc(d.quality.originality.sourceId ?? d.pickId ?? "source reel")}</a>` : `<code>${esc(d.quality.originality.sourceId ?? d.pickId ?? "unknown")}</code>`} — inspiration only, topic + shape borrowed, footage never copied. Originality: <strong>${d.quality.originality.pass ? "pass" : "fail"}</strong>${d.quality.originality.pass ? "" : ` — ${esc(d.quality.originality.detail)}`}</p>` : (d.pickId ? `<p class="small">Inspiration: <code>${esc(d.pickId)}</code> — inspiration only, topic + shape borrowed, footage never copied.</p>` : "")}
         ${d.script
           ? `<div class="script-block"><h4>Script</h4>
                ${d.beats?.length ? `<ol class="beats">${d.beats.map((b) => `<li>${esc(b)}</li>`).join("")}</ol>` : ""}
@@ -276,7 +346,9 @@ async function loadBrains() {
       <h3>${esc(p.handle)}</h3>
       <p class="muted">${esc(p.tone)}</p>
       <p class="small">Formats: ${esc((p.formats ?? []).join(", "))}</p>
-      <p class="small">Hooks that worked: ${(p.hooksThatWorked ?? []).map((h) => `“${esc(h)}”`).join(" · ")}</p>`).join("")}`;
+      <p class="small">Hooks that worked: ${(p.hooksThatWorked ?? []).map((h) => `“${esc(h)}”`).join(" · ")}</p>
+      ${(p.learned ?? []).length ? `<p class="small">Learned from your decisions: ${(p.learned ?? []).map((n) => esc(n)).join(" · ")}</p>` : ""}
+      ${(p.rejectedTopics ?? []).length ? `<p class="small">Topics to avoid (rejected): ${(p.rejectedTopics ?? []).map((t) => esc(t)).join(" · ")}</p>` : ""}`).join("")}`;
 }
 
 // Reload every view's data (used after an action, so hidden views are
@@ -288,7 +360,7 @@ async function refresh() {
   try {
     await Promise.all([
       loadStatus(), loadDashboard(), loadPicks(), loadDrafts(),
-      loadBrains(), loadConnections(), loadPosted(),
+      loadBrains(), loadConnections(), loadPosted(), loadPermissions(),
     ]);
   } catch (err) {
     console.error("refresh failed:", err);
@@ -304,6 +376,7 @@ const VIEW_LOADERS = {
   posted: loadPosted,
   brains: loadBrains,
   connections: loadConnections,
+  permissions: loadPermissions,
 };
 
 function showView(name, { pushHash = true } = {}) {
